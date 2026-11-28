@@ -31,7 +31,7 @@ jobs:
         run: godot --headless --fixed-fps 60 --path . res://tests/test_fisica.tscn | tee fis.log; grep -q " 0 FALLITI" fis.log
       - name: Full check of every piece (virtual screen)
         run: xvfb-run -a godot --path . res://tests/test_collaudo.tscn | tee col.log; grep -q " 0 FALLITI" col.log
-      - name: Plugin install test (brand-new empty project: enable, autoloads, game, disable, re-enable)
+      - name: "Plugin install test (brand-new empty project - enable, autoloads, game, disable, re-enable)"
         run: bash tools/prova_plugin.sh godot
       - name: Official release (local git remote, game compiled from the commit)
         run: godot --headless --path . res://tests/test_rilascio.tscn | tee ril.log; grep -q " 0 FALLITI" ril.log
