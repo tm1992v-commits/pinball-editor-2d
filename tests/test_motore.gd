@@ -79,7 +79,11 @@ func _esegui() -> void:
 	await _test_sicurezza_livello()
 	await _test_cancello()
 	await _test_fila()
-	await _test_calo()
+	await _test_fisica_tavolo()
+	await _test_magnete_attira()
+	_test_vpx_buca()
+	_test_vpx_bersaglio()
+	await _test_calo()          # (chiude il tavolo di prova: resta l'ultima)
 	print("\n==== MOTORE: %d OK, %d FALLITI ====" % [ok, falliti.size()])
 	for f in falliti:
 		print("  FALLITO: ", f)
@@ -147,10 +151,37 @@ func _test_calo() -> void:
 	controlla(lento > 0.6 and forte > 0.3 and forte < 0.5, "gomma: rimbalzo che cala col colpo (%.2f a 0,5 m/s, %.2f a 3 m/s; VPX 0,70 e 0,42)" % [lento, forte])
 	controlla(absf(met_l - met_f) < 0.05, "metallo: rimbalzo uguale a ogni velocità (%.2f / %.2f)" % [met_l, met_f])
 	t.queue_free()
+	await passi(2)
+	# v0.34 (28/11): fionda fatta con un muro PIENO (come le fionde di VPX): il lato «fionda» deve spingere
+	var dm: Dictionary = m2_desc()
+	var fio := {"id": "fionda_piena", "tipo": "metallo", "pieno": true, "chiuso": true,
+		"controllo": PackedVector2Array([Vector2(1000, 300), Vector2(1000, 700), Vector2(1030, 700), Vector2(1030, 300)]),
+		"fionda": [true, false, false, false], "forza_fionda": 900.0}
+	CurveEditor.rigenera(fio)
+	dm["muri"].append(fio)
+	var t2 := TavoloFisico.new(dm)
+	add_child(t2)
+	var ev2: Array = []
+	t2.evento.connect(func(ti, id, _p): ev2.append(ti + ":" + id))
+	await passi(2)
+	var bf := t2.genera_pallina(Vector2(900, 500), Vector2(300, 0))
+	var vmax := 0.0
+	for i in 240:
+		await get_tree().physics_frame
+		if is_instance_valid(bf):
+			vmax = maxf(vmax, -bf.linear_velocity.x)
+	controlla(ev2.has("fionda:fionda_piena#0") and vmax > 600.0, "fionda su muro pieno: spinge (torna a %.0f mm/s, arrivata a 300)" % vmax)
+	t2.queue_free()
+
+func m2_desc() -> Dictionary:
+	var m := preload("res://tools/misura_rimbalzi.gd").new()
+	var d: Dictionary = m._desc()
+	m.free()
+	return d
 
 func _test_fila() -> void:
 	await pulisci()
-	var regole: RegoleBase = load("res://tavoli/base/regole_tavolo.gd").new()
+	var regole: RegoleBase = load("res://addons/pinball_editor_2d/tavoli/base/regole_tavolo.gd").new()
 	add_child(regole)
 	regole.collega(tavolo)
 	regole.stato = RegoleBase.GIOCO
@@ -212,6 +243,12 @@ func _test_deviatore() -> void:
 	controlla(not eventi.has("rampa:r2"), "deviatore chiuso: non va su r2")
 	await passi(30)
 	controlla(b.livello == 0, "deviatore chiuso: scende sul piano principale")
+	controlla(eventi.has("rampa:r1"), "binari collegati: di solito conta ogni pezzo (r1 e r3)")
+	await pulisci()
+	tavolo.d["rampe_catena_una"] = true
+	_pallina(Vector2(300, 800), Vector2(0, -1600))
+	controlla(await aspetta("rampa:r3", 3.0) and not eventi.has("rampa:r1"), "binari collegati (tavolo da VPX): il giro conta una rampa sola")
+	tavolo.d.erase("rampe_catena_una")
 	await pulisci()
 	tavolo.imposta_deviatore("D", true)
 	var c := _pallina(Vector2(300, 800), Vector2(0, -1600))
@@ -275,8 +312,12 @@ func _test_captive() -> void:
 func _test_mobile() -> void:
 	await pulisci()
 	var p0: Vector2 = tavolo.mobili["barca"].position
-	await passi(120)
-	controlla(tavolo.mobili["barca"].position.distance_to(p0) > 20.0, "bersaglio mobile: si muove")
+	# (28/11) lo spostamento più grande nel tempo: la barca va avanti e indietro, alla fine può essere tornata al via
+	var mossa := 0.0
+	for i in 120:
+		await get_tree().physics_frame
+		mossa = maxf(mossa, tavolo.mobili["barca"].position.distance_to(p0))
+	controlla(mossa > 20.0, "bersaglio mobile: si muove")
 	# tiro sotto la posizione attuale: lo colpisce
 	var colpito := false
 	for k in 4:
@@ -316,3 +357,97 @@ func _test_sicurezza_livello() -> void:
 	await passi(10)
 	controlla(b.livello == 1 and Geometry2D.is_point_in_polygon(b.global_position, PackedVector2Array(ZONA)) and tavolo.incastri > prima,
 		"sicurezza: pallina del Palco uscita dal bordo viene rimessa sul Palco")
+
+## v0.35: fisica propria del tavolo (misurata in VPX): senza «fisica» tutto come prima; la paletta con la curva
+## misurata la segue (20 campioni da 1 ms = 20 ms di salita); angoli di VPX convertiti nella nostra rotazione.
+func _test_fisica_tavolo() -> void:
+	await pulisci()
+	controlla(is_equal_approx(tavolo.gravita(), Parametri.f("gravita", 950.0)), "fisica del tavolo: senza valori propri la gravità è quella di sempre")
+	controlla(absf(MisuraFisicaVPX.rot_da_vpx(120.0, 1.0) - deg_to_rad(30.0)) < 0.001 and absf(MisuraFisicaVPX.rot_da_vpx(240.0, -1.0) - deg_to_rad(-30.0)) < 0.001,
+		"fisica del tavolo: angoli delle palette di VPX nella nostra rotazione (sinistra e destra)")
+	var p: Node2D = tavolo.palette["mini"]
+	var info: Dictionary = p.get_meta("info")
+	var su: Array = []
+	for i in 21:
+		su.append(i / 20.0)
+	info["curva_su"] = su
+	info["curva_giu"] = su.duplicate()
+	info["curva_giu"].reverse()
+	tavolo.palette_forzate["mini"] = true
+	await passi(3)
+	var f3 := float(p.get_meta("frazione", 0.0))
+	await passi(3)
+	var f6 := float(p.get_meta("frazione", 0.0))
+	controlla(f3 > 0.4 and f3 < 0.8 and f6 >= 0.99, "fisica del tavolo: la paletta segue la curva misurata (%.2f dopo 12 ms, %.2f dopo 25 ms)" % [f3, f6])
+	controlla(absf(p.rotation - tavolo.rot_paletta(info, 1.0)) < 0.001, "fisica del tavolo: in cima la paletta è all'angolo alzato")
+	tavolo.palette_forzate["mini"] = false
+	await passi(6)
+	controlla(float(p.get_meta("frazione", 1.0)) <= 0.01, "fisica del tavolo: lasciata torna giù con la curva di ritorno")
+	info.erase("curva_su")
+	info.erase("curva_giu")
+	tavolo.palette_forzate.erase("mini")
+
+## v0.35: magnete «attira» (come i magneti dei tavoli VPX): spento non fa niente, acceso dal sensore tira la pallina verso
+## il centro, si spegne da solo dopo «acceso_per».
+func _test_magnete_attira() -> void:
+	var d := descrizione()
+	d["campi"] = [{"id": "mag", "tipo": "attira", "pos": Vector2(450, 700), "raggio": 40.0, "forza_vpx": 5.0, "acceso": false,
+		"accendi_con": ["s_mag"], "acceso_per": 0.5}]
+	var t := TavoloFisico.new(d)
+	add_child(t)
+	await passi(2)
+	var b0 := t.genera_pallina(Vector2(470, 700), Vector2.ZERO)
+	await passi(24)
+	var spento := absf(b0.global_position.x - 470.0) < 1.0
+	b0.queue_free()
+	t.palline.erase(b0)
+	t._segnala("sensore", "s_mag", Vector2(450, 700))
+	var acceso := bool(t.campi_accesi["mag"])
+	var b := t.genera_pallina(Vector2(470, 700), Vector2.ZERO)
+	await passi(24)
+	var tirata := b.global_position.x < 466.0
+	await passi(int(0.5 * Engine.physics_ticks_per_second))
+	controlla(spento and acceso and tirata and not bool(t.campi_accesi["mag"]),
+		"magnete «attira»: spento fermo, acceso dal sensore tira verso il centro, si spegne da solo (x=%.1f)" % b.global_position.x)
+	t.queue_free()
+	await passi(2)
+
+## 0.36-dev (29/11): motore VPX, buca e bersaglio che cade, su un tavolo minimo costruito qui (niente tavoli di terzi)
+static func _vpx_minimo(urti: Array, elementi: Array) -> FisicaVPX:
+	var js := {"fisica": {"gravita": [0.0, 0.3, -1.78]}, "tavolo": {"bordi": [0, 0, 1000, 2000]}, "urti_tutti": urti, "elementi": elementi}
+	return CaricaVPX.da_info(js)["fisica"]
+
+func _test_vpx_buca() -> void:
+	var f := _vpx_minimo([{"tipo": "sensore", "ruolo": "kicker", "parte": "K", "p": [500, 1000, 15], "box": [485, 985, 0, 515, 1015, 40]}],
+		[{"tipo": "kicker", "nome": "K", "proprieta": {"Legacy": true, "FallThrough": false, "HitAccuracy": 0.7}}])
+	var k = f.buca("K")
+	var b := f.nuova_pallina(Vector3(500, 900, 25), Vector3(0, 3, 0))
+	f.avanza_ms(800)
+	var presa: bool = k != null and k.palla_presa == b and b.locked_in_kicker and b.pos.distance_to(Vector3(500, 1000, 25)) < 0.5
+	controlla(presa and f.eventi.any(func(e): return e[0] == "entra" and e[1] == "K"), "motore VPX: la buca prende la pallina e la tiene al centro (evento entra)")
+	k.kick(0.0, 10.0)
+	f.avanza_ms(100)
+	controlla(not b.locked_in_kicker and b.pos.y < 980.0 and k.palla_presa == null, "motore VPX: il calcio dello script fa uscire la pallina verso l'alto")
+	var n = k.crea_pallina(25.0, 1.0)
+	controlla(n != null and k.palla_presa == n and n.locked_in_kicker, "motore VPX: pallina nuova creata nella buca, già presa (CreateBall)")
+	controlla(k.distruggi_pallina() == 1 and not f.palline.has(n), "motore VPX: DestroyBall toglie la pallina dalla buca")
+
+func _test_vpx_bersaglio() -> void:
+	var tri := {"tipo": "triangolo", "ruolo": "bersaglio", "parte": "T", "soglia": 0.0, "eventi": true,
+		"p": [450, 800, 0, 550, 800, 0, 500, 800, 60], "normale": [0, 1, 0], "box": [450, 800, 0, 550, 800, 60]}
+	var f := _vpx_minimo([tri], [{"tipo": "bersaglio", "nome": "T", "proprieta": {"Name": "T", "DrawStyle": 2, "Visible": true, "DropSpeed": 0.5, "RaiseDelay": 100}}])
+	var t = f.bersaglio("T")
+	var b := f.nuova_pallina(Vector3(500, 900, 25), Vector3(0, -15, 0))
+	f.avanza_ms(60)
+	var colpito: bool = f.eventi.any(func(e): return e[0] == "colpito" and e[1] == "T")
+	controlla(colpito and b.vel.y > 0.0, "motore VPX: il bersaglio in piedi ferma la pallina e manda «colpito»")
+	f.avanza_ms(150)
+	controlla(t != null and t.is_dropped and f.eventi.any(func(e): return e[0] == "abbattuto" and e[1] == "T"), "motore VPX: il bersaglio colpito scende (52 unità a DropSpeed) e manda «abbattuto»")
+	f.palline.clear()
+	var b2 := f.nuova_pallina(Vector3(500, 900, 25), Vector3(0, -15, 0))
+	f.avanza_ms(150)
+	controlla(b2.pos.y < 760.0, "motore VPX: la pallina passa sopra il bersaglio abbattuto")
+	f.palline.clear()          # come in VPX: rialzato subito «in piedi», una pallina lì sopra lo colpirebbe di nuovo
+	t.imposta_giu(false)
+	f.avanza_ms(300)
+	controlla(not t.is_dropped and f.eventi.any(func(e): return e[0] == "rialzato"), "motore VPX: lo script rialza il bersaglio dopo l'attesa (RaiseDelay)")

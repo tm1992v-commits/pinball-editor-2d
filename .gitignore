@@ -2,6 +2,11 @@
 build/
 gioco/
 progetti/
+pinball_tavoli/
 libreria_elementi/
 dist/
 *.tmp
+motore_cpp/godot-cpp/
+*.o
+*.os
+.sconsign.dblite

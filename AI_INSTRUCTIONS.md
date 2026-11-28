@@ -5,11 +5,13 @@ itself. They are an operational guide: they apply to whoever reads them, they ar
 
 ## Identity
 - Project: Pinball Editor 2D – *An open source 2D pinball editor, built by the community, for the community.*
-- Created by **Carmelo Vadalà** (lead maintainer). Keep this attribution and the contributors' attribution.
+- Created by **Themelooh** (lead maintainer). Keep this attribution and the contributors' attribution.
 - Do not confuse the **editor** (this repository) with the **pinballs** made with it (each one has its own author,
   repository and instructions).
 
 ## Before changing anything
+0. Read **`docs/START_HERE.md`** and follow its session protocol (project memory in `docs/project/`: state,
+   decisions, tasks, handover). Update the memory at the end of the session.
 1. Read `LICENSE` (GPL-3.0-or-later), `COPYRIGHT.md`, `CREDITS.md`, `LICENSES/`.
 2. Read `CONTRIBUTING.md`, `docs/DEVELOPMENT.md` (architecture), `docs/RELEASE.md`.
 3. Check dependencies: Godot 4.7.2 only.

@@ -2,7 +2,7 @@
 
 Thank you for wanting to improve the editor! This is the **official repository**: new features and fixes for the
 official version are proposed here, tested and reviewed, then merged. Project founder and lead maintainer:
-**Carmelo Vadalà** (themeloohgames@gmail.com). Other maintainers may be appointed in the future (see `GOVERNANCE.md`).
+**Themelooh** (themeloohgames@gmail.com). Other maintainers may be appointed in the future (see `GOVERNANCE.md`).
 
 ## How a change gets into the official version
 1. **Open an issue** (bug report or feature proposal) using the templates. For big changes, discuss first.
@@ -20,9 +20,11 @@ Forks that go their own way are allowed by the licence; we just hope you will al
 - **Don't break existing features**: run the tests locally before opening the pull request:
   ```bash
   godot --headless --path . --import
+  godot --headless --path . res://tests/test_licenze.tscn
   godot --headless --path . res://tests/test_editor.tscn
   godot --headless --fixed-fps 60 --path . res://tests/test_mattoncini.tscn
   godot --headless --fixed-fps 60 --path . res://tests/test_motore.tscn
+  godot --headless --fixed-fps 60 --path . res://tests/test_fisica.tscn
   ```
   (`tests/test_collaudo.tscn` needs a window; it also runs in CI with a virtual screen.)
 - Add or update tests for what you change.

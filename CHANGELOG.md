@@ -2,6 +2,44 @@
 
 All notable changes to the official Pinball Editor 2D. Versions follow `MAJOR.MINOR.PATCH`.
 
+## 0.36.0 – 2026-11-29 – Godot plugin
+- **Godot editor plugin**: the project is now an addon, `addons/pinball_editor_2d/`. Enable it in Project Settings →
+  Plugins: a "Pinball" main-screen tab with the whole table editor, Project → Tools menu items, autoloads added and
+  removed by the plugin, `@tool` editor scripts, editor code separated from game (runtime) code. The repository is
+  also a demo project. Install test in a brand-new project: `tools/prova_plugin.sh`.
+- **VPX engine, native part**: C++ GDExtension (`motore_cpp/`, class `StaticiVPX`) for the hit tests of the static
+  shapes, with automatic fallback to GDScript. Same results on the bench, up to 8-9 times faster on the hardest
+  shots; libraries for Linux x86_64, Windows x86_64 and Android arm64.
+- **VPX engine**: kickers (`kicker.cpp`) and hit/drop targets (`hittarget.cpp`) rewritten; the bake writes which
+  hit shapes fire events.
+- **Game on the VPX engine** (`motore/tavolo_vpx.gd`) with the "VPX physics" switch in the table panel.
+- New tests: VPX kicker and target tests, engine switch tests, plugin install test.
+- Docs: new README, feature inventory (`docs/project/PROJECT_STATE.md`), `llms.txt`, `CITATION.cff`.
+- Public identity: Themelooh (themeloohgames@gmail.com).
+
+## 0.31 – 0.35 (development, published together with 0.36)
+- **VPX physics engine in Godot (0.36-dev)**: `motore_vpx/` is a faithful GDScript translation of the GPL
+  files of VPX physics (ball, hit objects, flippers, spinners, gates, plunger, 1 ms step), checked against shots
+  played by VPX itself. How it was done, by whom, and with which licence checks: `docs/licensing/VPX_ENGINE_PORT.md`.
+- **Project memory** for people and AI agents: `docs/START_HERE.md`, state, decisions, roadmap, task board, session
+  log and handover in `docs/project/`; licence audit and provenance in `docs/licensing/`; VPX research in
+  `docs/research/`; test matrix, physics and performance tests, benchmarks in `docs/testing/`.
+- **Licence guard** (`tests/test_licenze.tscn`): fails if a source file names an external pinball project or has a
+  foreign licence header without a row in `docs/licensing/SOURCE_PROVENANCE.md`. Runs in CI.
+- **VPX licence list**: `tools/classifica_licenze_vpx.py` classifies every file of a VPX checkout (GPLv3+, own
+  licence, old licence, third party); result for VPX 10.9.0 commit `5779a6f` in `docs/research/vpx_files_licences.csv`.
+- **Physics tests of the brief** (`tests/test_fisica.tscn`): free fall, wall rebound (straight and 45°), corridor,
+  bumper, flipper, ramp, ramp over a bumper, X crossing, corner with many collisions, thin wall up to 6000 mm/s,
+  repeatability; each run writes a CSV trace. Runs in CI.
+- **Performance monitor** extended: min FPS, true 1 % low, frame time p95/p99, stutter, render CPU/GPU time, max
+  physics time, collision pairs, video memory, pieces, lights, safety interventions, JSON report.
+- **Two new ready-made tables** in the New window: *Dimostrativo* (crossing ramps, wire ramp, conveyor, spinners,
+  lights, 11 ready missions, attract mode) and *Luci* (30 lights, the 4 ready light shows, lights on hits). With
+  «Solo zona bassa» and «Classico» they replace the VPX sample tables, which can't be used (no licence).
+- **Five benchmark tables** (`tavoli/benchmark/`, built by `tools/crea_benchmark.sh`) and `tools/benchmark.sh`.
+- VPX table importer (`.vpz` / pack), drain hole type, moving bar (gate on a hinge), tooltips for every piece,
+  Ctrl+click selection, protected background image, renewed Levels tab, mission events for territory modules.
+
 ## 0.30.0
 - **Crossings between ramps, wire ramps and belts**: every path can pass OVER, pass UNDER or cross at the SAME
   HEIGHT when it meets another one; the editor builds smooth climbs and descents automatically (the heights you drew

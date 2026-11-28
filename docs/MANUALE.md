@@ -1,10 +1,10 @@
 # PINBALL EDITOR 2D – Manuale
-**Versione 0.26.1** (manuale completo in italiano; in inglese: docs/USER_GUIDE.md) · Created by Carmelo Vadalà · Open Source Community Project
+**Versione 0.26.1** (manuale completo in italiano; in inglese: docs/USER_GUIDE.md) · Created by Themelooh · Open Source Community Project
 
 ## 1. Avviare l'editor
-- Serve **Godot 4.7.2** (gratis, https://godotengine.org).
-- Dalla cartella del progetto: `godot --path . res://editor/editor.tscn` oppure `./avvia_editor.sh`.
-- I tavoli si salvano nella cartella `progetti/` accanto al progetto (si crea da sola).
+- Serve **Godot 4.5 o più nuovo** (provato con 4.7.2, gratis, https://godotengine.org).
+- Come plugin: copia `addons/pinball_editor_2d/` nel tuo progetto, attivalo in Progetto → Impostazioni del progetto → Plugin, apri la scheda «Pinball» in alto. I tavoli si salvano in `res://pinball_tavoli/`.
+- Come programma a sé: `./avvia_editor.sh` oppure `godot --path . res://addons/pinball_editor_2d/editor/editor.tscn`; i tavoli vanno nella cartella `progetti/` accanto al progetto.
 
 ## 2. Com'è fatta la finestra
 ```
@@ -31,12 +31,17 @@
      Arco (mezzo cerchio in alto), Squadrata, Larga (700 mm), Stretta (580 mm). Clicca quella che vuoi.
    - **2. Il TAVOLO PRONTO**: «Solo zona bassa» (vuoto, lo riempi tu), **Arena** (4 bumper e pozzo di gravità),
      **Classico** (3 bumper, corsie in alto, bersagli, spinner, buca), **Largo** (5 bumper, bersagli a molla, magnete),
+     **Dimostrativo** (0.34: due rampe che si incrociano una sopra l'altra, binario a fili, nastro, spinner, luci,
+     11 missioni pronte e attesa in sala: per vedere tutto funzionare insieme), **Luci** (0.34: il Classico con 30 luci,
+     gioco vero non cambia).
 2. Premi **Crea il tavolo**. Puoi combinare: per esempio forma «Arco» + tavolo «Classico».
 3. Premi **Salva con nome**, scrivi il nome (es. `Vulcano`) e premi **Salva** (o Invio). Il tavolo va nella cartella
    `progetti` come `Vulcano.pinproj`. Se il nome esiste già, l'editor te lo dice e non sovrascrive.
 4. Da quel momento **Salva** (o **Ctrl+S**) salva sempre lì.
 
-I tavoli pronti sono stati provati: nessun varco pericoloso e nessuna pallina incastrata.
+I tavoli pronti sono stati provati: nessun varco pericoloso e nessuna pallina incastrata (Dimostrativo e Luci: 600 e
+300 palline a caso, 0 incastri). Al posto dei tavoli d'esempio di Visual Pinball X, che non si possono usare (manca la
+licenza), ci sono questi: «Solo zona bassa» = tavolo vuoto, «Classico» = essenziale, «Dimostrativo», «Luci».
 
 ## 4b. Cambiare la FORMA del tavolo (la parte esterna)
 1. Clicca su un punto **vuoto** del tavolo (o premi **Esc** e poi clic sul vuoto): a destra compare **TAVOLO**.
@@ -333,6 +338,32 @@ Prova pronta: **Apri → Prova_piano_rialzato**.
 - Una rampa che **finisce dentro una buca** ci lascia la pallina.
 - Sposti via una rampa: il collegamento si toglie da solo.
 
+## 7al. NOVITÀ 0.32
+- **Passa il mouse sulle icone della barra di sinistra**: per ogni pezzo compare COS'È, COSA FA nel gioco e COME
+  CONVIENE USARLO (misure e consigli). Vale anche per Seleziona, Traccia tiro e Righello.
+- **Ctrl+clic** su un pezzo = lo aggiunge alla scelta (o lo toglie se c'era già). **Ctrl+trascina** sul vuoto =
+  rettangolo che AGGIUNGE alla scelta. Con Ctrl **l'immagine di fondo non viene mai presa**. Maiusc+clic funziona come prima.
+- **Immagine di fondo** (immagine sul piano grande più di un terzo del tavolo): trascinando partendo sopra di lei NON
+  si sposta più per sbaglio, fai un rettangolo di selezione; un **clic corto** la sceglie e da lì si può spostare.
+  Nel rettangolo le immagini sul piano entrano solo se ci stanno tutte dentro.
+- **Ctrl+A** sceglie tutti i pezzi visibili e spostabili (senza fondo, pezzi bloccati e livelli nascosti o bloccati).
+- **Scheda Livelli** rinnovata: un riquadro col colore di ogni piano; **nome e altezza** si cambiano lì; **Scegli
+  tutti** prende i pezzi del livello; per ogni piano **da dove si sale e da dove si scende** (in arancio se manca una
+  strada: la pallina resterebbe lassù); elenco dei pezzi diviso per tipo (quello del tavolo si apre con «▸ Mostra i
+  pezzi»); in alto **🔒 Blocca tutte** le immagini sul piano con un clic.
+
+## 7am. NOVITÀ 0.32
+La **Porta** ora può essere una **barra mobile** e si apre **solo quando decidi tu**. Icona **Porta/barra**, disegna la
+linea sul passaggio (pallino **verde** = inizio, **rosso** = fine), poi a destra:
+- **Aspetto**: porta (sparisce quando è aperta) oppure **barra mobile** (ruota sulla cerniera);
+- **QUANDO si apre**: solo con le **missioni** (azioni apri/chiudi porta) · al **LANCIO** della pallina · quando la
+  **PALLINA arriva dal lato scelto** (sinistra, destra o tutti e due, guardando dal verde al rosso: è un passaggio a
+  senso unico; la **freccia verde** sul tavolo mostra da dove passa) · quando colpisci un **PEZZO** (scrivi il nome);
+- **Secondi in cui resta aperta**: poi si richiude da sola (mai addosso alla pallina: aspetta che sia passata);
+- **Cerniera** (al primo o all'ultimo punto), **verso in cui si apre** (sinistra o destra) e **quanto si apre** (gradi):
+  la posizione aperta si vede tratteggiata.
+pallina esce, quella che torna dal tavolo trova la barra chiusa.
+
 ## 7ak. NOVITÀ 0.26.1 – WINDOWS, LINUX E PIÙ PIATTAFORME PER I GIOCHI
 - **L'editor si scarica già pronto** per **Windows** e **Linux** (pacchetti ZIP con dentro Godot ufficiale e tutto
   l'editor): si scompatta e si fa doppio clic su `Pinball Editor 2D.bat` (Windows) o `Pinball Editor 2D.sh` (Linux).
@@ -447,6 +478,65 @@ mancavano. La fisica non è cambiata.
 - Ricorda di fare **Salva con nome**.
   schermata.
 
+**📥 Importa flipper → Tavolo di Visual Pinball X** (novità 0.33). Apre come tavolo nuovo un tavolo fatto con VPX.
+- Cosa scegliere: un file **.vpz** oppure il file **table.json** dentro la cartella del tavolo (il formato «pack» di
+  VPX). Il vecchio formato **.vpx** non si legge ancora: in VPX si salva come .vpz.
+- Si convertono, con le **misure vere in mm**: muri (pieni, con la loro forma esatta e i tratti-fionda), gomme e paletti,
+  palette, bumper, buche, bersagli, cancelletti, spinner, sensori, luci piccole, rampe, molla di lancio. Lo scarico di
+  VPX diventa una **buca «SCARICO»** (la pallina è persa).
+- **Non** si convertono: oggetti 3D, immagini, suoni, script e le luci grandi d'ambiente. Il messaggio in basso dice cosa
+  è stato preso e cosa no.
+- Usa solo tavoli **tuoi** o con una licenza che ti permette di usarli: molti tavoli VPX in giro sono copie di flipper
+  veri e hanno autori e marchi di altri.
+- **Nuova buca «SCARICO»**: in una Buca, «Cosa fa» → «SCARICO». Serve nei tavoli con il fondo chiuso.
+- Come provarlo: Importa flipper → Tavolo di Visual Pinball X → scegli il file → ▶ GIOCA.
+- **Novità 0.34:** le palette **nascoste e spente** di VPX (meccanismi che lo script usa come motorino, per esempio per
+  alzare una rampa) non diventano più palette da gioco. Prima una di queste poteva finire al posto della paletta sinistra.
+
+**📥 Importa flipper → Grafica cotta da VPX** (novità 0.34). Dopo aver importato il tavolo VPX (forme e fisica), porta
+dentro le **sue immagini vere**, cotte con l'esportazione 2D di VPX in **vista piatta dall'alto** (la vista dell'editor).
+- Cosa scegliere: il file **play2d.json** nella cartella della cottura (quella che finisce con `_2d`).
+- Cosa arriva:
+  - il **fondo**: il piano con tutti i pezzi fissi, tagliato esattamente sul tavolo;
+  - lo **strato sopra la pallina** (rampe, binari, plastiche): una immagine «sopra», bloccata, che copre la pallina
+    quando corre sul piano;
+  - le **immagini a fotogrammi** dei pezzi che si muovono: palette (dalla posizione a riposo a quella alzata), spinner
+    (24 per giro), cancelletti, bersagli (su e giù), bumper, luci accese e molla di lancio;
+  - l'immagine della **pallina**: quella che il tavolo usa davvero (anche se la mette lo script, es. una pallina
+    cromata), tagliata rotonda; se il tavolo non ne ha una sua, la pallina vera cotta, ultima quella d'acciaio generica;
+  - le **regole delle luci lette dallo script** del tavolo: in VPX quasi tutte le luci partono spente e
+    le accende lo script. L'editor legge lo script e mette a ogni luce la sua regola: **sempre accesa**, **lampeggia**,
+    **pezzo già colpito** (luce accesa quando colpisci quel bersaglio), **multiball/jackpot**, **missione in corso**,
+    **salva-pallina**, **pallina extra**. Le luci dell'**illuminazione generale** (GI, sempre accese) finiscono nel fondo.
+    Le luci che lo script usa per contatori e sequenze restano **senza regola**: il messaggio dice quante sono, si
+    sistemano a mano nella scheda della luce o con i mattoncini. Le regole scelte a mano non vengono mai cambiate;
+  - il **tabellone**: se accanto al tavolo c'è il suo schienale (file **.directb2s** con lo stesso nome del tavolo), la
+    sua immagine diventa lo sfondo del tabellone; se non c'è, resta il tabellone dell'editor.
+- I pezzi fissi (muri, gomme, rampe, buche…) diventano **«solo fisica»**: nel gioco si vede il fondo, nell'editor resta
+  un **contorno azzurro** (giallo per le rampe) che si sposta e si cambia come prima. La pallina li sente uguale.
+- Vale per **qualsiasi** tavolo cotto dall'alto, non solo per uno. Se la cottura è in prospettiva l'editor si ferma e lo
+  dice. **Annulla** toglie tutta la grafica cotta in un colpo.
+- Il messaggio in basso dice quante immagini sono arrivate e quali pezzi non ha trovato. Le luci grandi d'ambiente di
+  VPX sono contate a parte (il tavolo dell'editor non le ha).
+- Ricorda: le immagini di un tavolo di altri restano **solo per prova sul tuo PC**; nei giochi che distribuisci servono
+  immagini tue o con licenza.
+
+**Fisica come VPX**. La cottura scrive anche i **parametri fisici veri** del tavolo e, se fai la
+**misura dei tiri**, l'importazione li usa per far muovere la pallina come in VPX:
+- **Misura dei tiri** (una volta per tavolo, dopo la cottura): `python3 vpx_linux/misura_2d.py tavolo.vpx cartella_cotta`.
+  VPX gioca da solo, in mezzo minuto, palette premute e lasciate, pallina che rotola, colpi su bumper e fionde, tiri
+  dalle palette, palline dentro le rampe a due velocità, kicker calciati come nello script. Escono solo numeri
+  (`misura2d.json`).
+- **All'importazione** della grafica cotta arrivano: gravità del tavolo, angoli veri di ogni paletta e il suo
+  **movimento vero** (sale in 14 ms accelerando, torna in 55 ms), spinta di bumper e fionde, raggio d'urto vero dei
+  bumper, uscita dei kicker; i muri che in VPX la pallina non può toccare (più bassi del suo centro o sospesi sopra di
+  lei) restano disegnati ma senza urto. Il messaggio in basso dice cosa è stato preso.
+- **Regolazione** (banco di misura affiancata): rifà gli stessi tiri nel nostro motore e cerca da solo i valori che li
+  rendono uguali: `--regola` (forza del tiro delle palette, gravità), `--regola_rampe` (frenata di ogni rampa).
+  Ordine dopo una nuova cottura: importa, poi `--regola_rampe --salva`, poi `--regola --salva`.
+  movimento delle palette, fionde, bumper che spingono al contatto). Da VPX si prendono solo numeri: il motore resta
+  nostro.
+
 
 **Parete 3D:** l'inquadratura del gioco comprende tutta la parete esterna alzata.
 
@@ -464,6 +554,10 @@ mancavano. La fisica non è cambiata.
 - **Font:** «Predefinito», Noto Sans, Noto Serif, oppure **Importa un font (.ttf / .otf)**. Il font entra nel tavolo
   e va dichiarato in 📜 Licenze: un font di terzi serve con licenza commerciale.
 - **Tabellone:** Piccolo, Normale o Grande. Il tavolo si mette sempre **sotto** il tabellone.
+- **Immagine del tabellone**: **Importa immagine o schienale VPX…** (png, jpg o file .directb2s). Punti e
+  messaggi restano sopra, con un velo scuro per leggerli. Il tabellone è una striscia larga: scegli quale **fascia**
+  dell'immagine si vede (in alto, in mezzo, in basso). **Togli l'immagine** = torna il tabellone predefinito.
+- **Prova di tutte le luci** (per chi sviluppa): `--tutte_luci` dopo `--` accende tutte le luci del piano nel gioco.
 
 **Tabellone che copriva il tavolo.** La finestra di ▶ GIOCA ora prende l'altezza del tuo schermo: prima era fissa a
 800 px e su uno schermo più basso usciva. Il tabellone resta sempre **centrato**, anche se allarghi la finestra.
@@ -668,8 +762,23 @@ Sotto il tavolo, scheda **Missioni**.
    tiri di fila entro 4 s) · Corsa contro il tempo (15 colpi in 30 s) · Hurry-up (il premio cala ogni secondo) ·
    Multiball jackpot (3 jackpot) · Modalità finale (dopo 6 missioni: multiball, punti doppi, gran premio).
    Punti e tempi sono **di partenza**: si regolano provando.
+   **Novità 28/11, 5 modelli nuovi:**
+   - **Parola**: ogni bersaglio (o corsia) di un gruppo è una lettera; accendile tutte.
+   - **Battaglie**: 30 secondi per vincere una sfida (bumper, rampe, spinner, bersagli, corsie o buca). Ogni volta che
+     la missione riparte è **una sfida diversa**.
+   - **Lock e multiball**: due tiri nella buca «bloccano» due palline, il terzo le libera tutte (multiball). Con una
+     **prigione** le palline restano davvero ferme e visibili; con una buca normale la pallina esce e si conta.
+   - **Premio misterioso**: accendi il mistero (spinner o colpi), poi la buca dà un premio **a caso**: punti, bonus ×,
+     salva-pallina, punti doppi, raramente pallina extra o multiball.
+   - **Salva-pallina veloce** («mitragliatrice»): carica con lo spinner; per 20 s **ogni** pallina persa torna subito.
+   I modelli non scelgono mai lo scarico né le buche che stanno fuori dal tavolo.
+   **Luci nuove** (scheda della luce → «Cosa fa la luce in gioco»): *bonus ×N raggiunto*, *punti ×N attivi*,
+   *lettera* (accesa se presa, lampeggia se tocca a lei), *lock* (accesa con almeno N palline bloccate).
 3. **Ordine:** le missioni si giocano **una dopo l'altra** nell'ordine dell'elenco (frecce ↑ ↓). La spunta a sinistra
    le accende o le spegne. **Le missioni partono:** «da sole» oppure «con un tiro in» una buca o una rampa che scegli.
+   **Cambia missione se non avanzi per… s**: una missione senza tempo che non fa progressi per quei
+   secondi lascia il posto alla successiva e torna più tardi. Spento = come prima (si resta finché non è fatta).
+   Nei tavoli importati da VPX una rampa fatta di più pezzi conta **un giro = una rampa**.
 4. **Modifica** apre a destra i **mattoncini** della missione:
    - **Nome**, **Attiva**, **Si ripete**, **Tempo massimo** (se scade la missione è fallita e riparte più avanti);
    - **Quando si sblocca:** dopo un'altra missione, o dopo N missioni completate;

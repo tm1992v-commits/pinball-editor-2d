@@ -143,6 +143,11 @@ func _ready() -> void:
 	await _bumper_ovale()
 	await _rampa_da_immagine()
 	_segreti_e_classifica()
+	_conquista()
+	await _cannone_e_torretta()
+	_modelli_034()
+	_cambio_missione()
+	_luci_ritmo()
 	print("==== MATTONCINI: %d OK, %d FALLITI ====" % [ok, falliti])
 	get_tree().quit(0 if falliti == 0 else 1)
 
@@ -649,3 +654,235 @@ func _segreti_e_classifica() -> void:
 	cl.inserisci("XYZ", 9000)
 	_prova("classifica: in ordine dal migliore", cl.voci[0][0] == "XYZ" and cl.voci[1][0] == "ABC" and cl.posizione(6000) == 1)
 	_prova("classifica: testo per il menu", cl.testo().begins_with(" 1.  XYZ"))
+
+## v0.31: CONQUISTA DEI TERRITORI (Color Domination Pinball): inchiostro, luci, conquista, rivali con preavviso,
+## difesa, armi, torrette catturate. Senza fisica: gli eventi si simulano.
+func _conquista() -> void:
+	var r := _regole()
+	var pitture: Array = []
+	r.pittura.connect(func(cosa, d): pitture.append(cosa))
+	var d := {"rampe": [{"id": "rampa_a", "punti": [Vector3(0, 0, 0), Vector3(0, -100, 40)]}],
+		"territori": [{"id": "ta", "nome": "A", "pos": Vector2(100, 100), "dim": Vector2(100, 80), "luci": 3, "tiri": "rampa_a, b1"},
+			{"id": "tb", "nome": "B", "pos": Vector2(400, 100), "dim": Vector2(100, 80), "luci": 2, "tiri": "b2"}],
+		"torrette": [{"id": "to1", "pos": Vector2(250, 300), "cattura": 8.0}],
+		"conquista": {"inchiostro": {"max": 30.0, "ricarica": ["base"]}, "rivali": {"primo": 50.0, "intervallo": [20.0, 20.0], "preavviso": 3.0, "squadre": 1},
+			"armi": [{"nome": "Sparacolore", "modo": "normale", "costo": 10.0}, {"nome": "Siluro", "modo": "grande", "costo": 10.0}, {"nome": "Ventaglio", "modo": "ventaglio", "costo": 10.0}]}}
+	_prova("conquista: attiva solo con regole e territori", Conquista.attiva(d) and not Conquista.attiva({"conquista": {}}))
+	var c := Conquista.new(d, r)
+	_prova("conquista: tiri letti dal testo con le virgole", Conquista.tiri_di(d["territori"][0]) == ["rampa_a", "b1"])
+	c.evento("rampa", "rampa_a", Vector2.ZERO, 1.0)
+	c.evento("bumper", "b1", Vector2.ZERO, 1.5)
+	_prova("conquista: 2 tiri = 2 luci, inchiostro 30 → 10", int(c.luci["ta"]) == 2 and is_equal_approx(c.inchiostro, 10.0))
+	_prova("conquista: ogni luce dipinge una macchia", pitture.count("macchia") >= 2)
+	c.evento("rampa", "rampa_a", Vector2.ZERO, 2.0)
+	_prova("conquista: 3 luci = territorio del giocatore", int(c.proprietario["ta"]) == 1 and c.conquiste == 1)
+	var luci_b := int(c.luci["tb"])
+	c.evento("bumper", "b2", Vector2.ZERO, 2.5)
+	_prova("conquista: senza inchiostro non si dipinge", int(c.luci["tb"]) == luci_b and messaggi.any(func(x): return x.begins_with("INCHIOSTRO FINITO")))
+	c.evento("buca", "base", Vector2.ZERO, 3.0)
+	_prova("conquista: la BASE ricarica l'inchiostro", is_equal_approx(c.inchiostro, 30.0))
+	_prova("conquista: copertura 1 su 2 = 50%, moltiplicatore ×3", is_equal_approx(c.copertura(), 0.5) and c.moltiplicatore() == 3)
+	# rivali: preavviso, poi conquista; difesa durante il preavviso
+	c.tick(49.0)
+	_prova("rivali: niente attacco prima del tempo", c.attacco.is_empty())
+	c.tick(50.0)
+	_prova("rivali: attacco ANNUNCIATO (preavviso)", not c.attacco.is_empty() and pitture.has("preavviso"))
+	var bersaglio := str(c.attacco["territorio"])
+	_prova("rivali: puntano prima ai territori del giocatore", bersaglio == "ta")
+	c.tick(53.1)
+	_prova("rivali: dopo il preavviso il territorio è perso", int(c.proprietario["ta"]) == 2 and pitture.has("tiro"))
+	c.tick(73.2)
+	var bers2 := str(c.attacco.get("territorio", ""))
+	var tiro_difesa := "rampa_a" if bers2 == "ta" else "b2"
+	c.evento("rampa" if bers2 == "ta" else "bumper", tiro_difesa, Vector2.ZERO, 74.0)
+	_prova("rivali: colpire il territorio durante il preavviso lo DIFENDE", bers2 != "" and c.attacco.is_empty() and c.difese == 1)
+	# congelamento
+	c.attiva_potenziamento("congela", 80.0)
+	c.tick(80.5)
+	c.tick(94.0)
+	_prova("congelamento: i rivali non attaccano", c.attacco.is_empty())
+	# torretta catturata: spara il colore del giocatore su un territorio non suo
+	var prima := pitture.count("tiro")
+	c.evento("torretta", "to1", Vector2.ZERO, 300.0)
+	_prova("torretta colpita: diventa del giocatore e spara", float(c.torretta_mia["to1"]) > 300.0 and pitture.count("tiro") == prima + 1)
+	# armi
+	c.nuova_partita()
+	_prova("nuova partita: tutto neutro e inchiostro pieno", c.posseduti(1) == 0 and is_equal_approx(c.inchiostro, 30.0) and pitture.has("pulisci"))
+	c.cambia_arma(1)
+	c.evento("rampa", "rampa_a", Vector2.ZERO, 1.0)
+	_prova("Siluro: il primo tiro carica (0 luci)", int(c.luci["ta"]) == 0)
+	c.evento("rampa", "rampa_a", Vector2.ZERO, 2.0)
+	_prova("Siluro: il secondo vale 3 luci (conquista)", int(c.proprietario["ta"]) == 1)
+	c.cambia_arma(1)
+	c.ricarica(Vector2.ZERO)
+	c.evento("bumper", "b2", Vector2.ZERO, 3.0)
+	_prova("Ventaglio: dipinge anche i territori vicini", int(c.luci["tb"]) >= 1)
+	_prova("riga del tabellone", c.riga().begins_with("INCHIOSTRO"))
+	r.queue_free()
+
+## v0.31: CANNONE spara-pallina e TORRETTA nel motore vero (con fisica).
+func _cannone_e_torretta() -> void:
+	var d: Dictionary = load("res://tests/test_motore.gd").descrizione()
+	d["buche"] = [{"id": "can", "pos": Vector2(300, 600), "raggio": 16.0, "tipo": "cannone", "tempo": 9.0, "uscita_dir": Vector2(0, 1),
+		"uscita_vel": 1200.0, "angolo_a": -1.5707963, "angolo_b": -1.5707963, "periodo": 4.0}]
+	d["torrette"] = [{"id": "tor", "pos": Vector2(150, 400), "raggio": 13.0, "forza": 420.0}]
+	var tav := TavoloFisico.new(d)
+	add_child(tav)
+	await get_tree().physics_frame
+	var eventi: Array = []
+	tav.evento.connect(func(tipo, id, _p): eventi.append(tipo + ":" + id))
+	var b := tav.genera_pallina(Vector2(300, 560), Vector2(0, 300))
+	for i in 60:
+		await get_tree().physics_frame
+	_prova("cannone: la pallina resta nella buca", b.tenuta and tav.cannone_carico())
+	_prova("cannone: il tasto di lancio spara", tav.spara_cannoni())
+	for i in 6:
+		await get_tree().physics_frame
+	_prova("cannone: spara dove punta la canna (in alto)", not b.tenuta and b.linear_velocity.y < -600.0 and eventi.has("cannone:can"))
+	var b2 := tav.genera_pallina(Vector2(150, 340), Vector2(0, 600))
+	for i in 40:
+		await get_tree().physics_frame
+	_prova("torretta: il piede respinge la pallina ed emette l'evento", eventi.has("torretta:tor") and b2.global_position.y < 400.0)
+	tav.queue_free()
+
+## v0.34 (28/11): i 5 modelli nuovi (idee dal tavolo pilota) e le regole di luce nuove.
+func _modelli_034() -> void:
+	var dt := {"dimensioni": Vector2(514, 1142), "bumper": [{"id": "b1"}], "spinner": [{"id": "s1"}], "rampe": [{"id": "r1"}],
+		"sensori": [{"id": "c1"}], "bersagli": [{"id": "la", "gruppo": "parola"}, {"id": "lb", "gruppo": "parola"}, {"id": "lc", "gruppo": "parola"}, {"id": "solo"}],
+		"buche": [{"id": "fuori", "tipo": "tiene", "pos": Vector2(300, -20)}, {"id": "piramide", "tipo": "tiene", "pos": Vector2(200, 500)},
+			{"id": "drain", "tipo": "scarico", "pos": Vector2(257, 1130)}]}
+	for k in ["parola", "battaglie", "lock", "mistero", "salva_veloce"]:
+		_prova("modello %s: si crea sul tavolo di prova" % k, not ModelliMissioni.crea(k, dt).has("errore"))
+	_prova("modello parola: le lettere sono il gruppo di bersagli", ModelliMissioni.crea("parola", dt)["fasi"][0]["ids"] == ["la", "lb", "lc"])
+	_prova("modello lock: mai una buca fuori dal tavolo né lo scarico", ModelliMissioni.crea("lock", dt)["fasi"][0]["quando"]["id"] == "piramide")
+	_prova("modello mistero: senza buche spiega perché", ModelliMissioni.crea("mistero", {"bumper": [{"id": "b"}]}).has("errore"))
+	# battaglie: ogni volta una variante diversa
+	var d := dt.duplicate()
+	var bt := ModelliMissioni.crea("battaglie", dt)
+	bt["id"] = "bt"
+	d["missioni"] = [bt]
+	var mr := _m(d)
+	var m: Mattoncini = mr[0]
+	var r: RegoleBase = mr[1]
+	var prima := m.variante
+	var testo1 := m.riga()
+	_prova("battaglie: parte con la prima sfida (%s)" % testo1, m.corrente == 0 and prima == 0 and bt["varianti"].size() >= 4)
+	m.tick(40.0)
+	m.tick(44.0)
+	_prova("battaglie: tempo scaduto, la volta dopo è un'altra sfida (%s)" % m.riga(), m.corrente == 0 and m.variante == 1 and m.riga() != testo1)
+	var vf: Array = m.fasi_di(bt)
+	_prova("battaglie: le fasi sono quelle della sfida in gioco", vf == bt["varianti"][1]["fasi"])
+	# lock: due palline bloccate, la terza buca = multiball
+	var lk := ModelliMissioni.crea("lock", dt)
+	lk["id"] = "lk"
+	d = dt.duplicate()
+	d["missioni"] = [lk]
+	mr = _m(d)
+	m = mr[0]
+	r = mr[1]
+	m.evento("buca", "piramide", Vector2.ZERO, 3.0)
+	m.evento("buca", "piramide", Vector2.ZERO, 3.5)
+	var info_l := {"luce_modo": "lock", "luce_parte": 2}
+	_prova("lock: 2 palline bloccate, la luce del 2° lock è accesa", m.bloccate == 2 and RegiaDati.stato_luce(info_l, _con_missioni(m)) == 1
+		and RegiaDati.stato_luce({"luce_modo": "lock", "luce_parte": 3}, _con_missioni(m)) == 0)
+	m.evento("buca", "piramide", Vector2.ZERO, 4.0)
+	_prova("lock: la terza libera tutte = multiball", r.multiball and m.bloccate == 0 and m.completate.has("lk"))
+	# mistero: dopo il «accendi», la buca dà un premio a caso
+	var ms := ModelliMissioni.crea("mistero", dt)
+	ms["id"] = "ms"
+	d = dt.duplicate()
+	d["missioni"] = [ms]
+	mr = _m(d)
+	m = mr[0]
+	r = mr[1]
+	for i in 10:
+		m.evento("spinner", "s1", Vector2.ZERO, 3.0 + i * 0.1)
+	messaggi.clear()
+	m.evento("buca", "piramide", Vector2.ZERO, 5.0)
+	_prova("mistero: la buca dà il premio misterioso", messaggi.any(func(x): return str(x).begins_with(Testi.t("PREMIO MISTERIOSO"))) and m.completate.has("ms"))
+	var tipi := {}
+	for i in 200:
+		tipi[m.misterioso(Vector2.ZERO)] = true
+	_prova("mistero: escono premi diversi (%d tipi su 200 estrazioni)" % tipi.size(), tipi.size() >= 5)
+	# salva-pallina veloce
+	var sv := ModelliMissioni.crea("salva_veloce", dt)
+	sv["id"] = "sv"
+	d = dt.duplicate()
+	d["missioni"] = [sv]
+	mr = _m(d)
+	m = mr[0]
+	r = mr[1]
+	r.t = 3.0
+	for i in 15:
+		m.evento("spinner", "s1", Vector2.ZERO, 3.0)
+	_prova("salva veloce: per 20 s ogni pallina persa torna (anche due volte)", r.salva_tutte_fino > 22.0 and r.salva_attivo())
+	# luci nuove
+	r.moltiplicatore = 3
+	r.punti_x = 2
+	_prova("luci: bonus ×3 accende le luci ×2 e ×3, non la ×4", RegiaDati.stato_luce({"luce_modo": "bonus_x", "luce_parte": 3}, r) == 1
+		and RegiaDati.stato_luce({"luce_modo": "bonus_x", "luce_parte": 4}, r) == 0 and RegiaDati.stato_luce({"luce_modo": "punti_x", "luce_parte": 2}, r) == 1)
+	var pw := ModelliMissioni.crea("parola", dt)
+	pw["id"] = "pw"
+	d = dt.duplicate()
+	d["missioni"] = [pw]
+	mr = _m(d)
+	m = mr[0]
+	r = mr[1]
+	m.evento("bersaglio", "la", Vector2.ZERO, 3.0)
+	var rl := _con_missioni(m)
+	_prova("luci: lettera presa accesa, lettera da prendere lampeggia", RegiaDati.stato_luce({"luce_modo": "lettera", "luce_rif": "la"}, rl) == 1
+		and RegiaDati.stato_luce({"luce_modo": "lettera", "luce_rif": "lb"}, rl) == 2)
+
+func _luci_ritmo() -> void:
+	var r := _regole()
+	var info := {"luce_modo": "lampeggia", "luce_schema": "0010", "luce_passo": 0.5}
+	var stati := []
+	for k in 4:
+		r.t = k * 0.5 + 0.1
+		stati.append(RegiaDati.stato_luce(info, r))
+	_prova("luci: ritmo del tavolo importato rispettato (0010 ogni 0,5 s): %s" % str(stati), stati == [0, 0, 1, 0])
+	var dt := {"bumper": [{"id": "b1"}], "spinner": [{"id": "s1"}], "rampe": [{"id": "r1"}]}
+	var bt := ModelliMissioni.crea("battaglie", dt)
+	bt["id"] = "bt"
+	var sp := ModelliMissioni.crea("spinner", dt)
+	sp["id"] = "sp"
+	var d := dt.duplicate()
+	d["missioni"] = [sp, bt]
+	var mr := _m(d)
+	var m: Mattoncini = mr[0]
+	var lb := {"luce_modo": "missione_in_corso", "luce_rif": "@battaglie"}
+	var prima := RegiaDati.stato_luce(lb, _con_missioni(m))
+	for i in 30:
+		m.evento("spinner", "s1", Vector2.ZERO, 3.0)
+	m.tick(6.0)
+	_prova("luci delle battaglie: spente durante un'altra missione, lampeggiano durante le battaglie", prima == 0 and m.corrente == 1
+		and RegiaDati.stato_luce(lb, _con_missioni(m)) == 2)
+
+## Regole dei tavoli nuovi (fuori scena) con le missioni date: per leggere le luci che dipendono dalle missioni.
+func _con_missioni(m: Mattoncini) -> RegoleBase:
+	var rt: RegoleBase = load("res://addons/pinball_editor_2d/tavoli/base/regole_tavolo.gd").new()
+	rt.set("missioni", m)
+	rt.free.call_deferred()
+	return rt
+
+## v0.34: «cambia missione se non avanzi»: una missione ferma lascia il posto alla successiva, poi torna.
+func _cambio_missione() -> void:
+	var d := {"bumper": [{"id": "b1"}], "spinner": [{"id": "s1"}], "missioni_avvio": {"tipo": "subito", "cambia_dopo": 30.0},
+		"missioni": [{"id": "dura", "fasi": [{"quando": {"tipo": "bumper"}, "volte": 5}]}, {"id": "facile", "fasi": [{"quando": {"tipo": "spinner"}, "volte": 1}]}]}
+	var mr := _m(d)
+	var m: Mattoncini = mr[0]
+	m.evento("bumper", "b1", Vector2.ZERO, 20.0)
+	m.tick(45.0)
+	_prova("cambio missione: un progresso rimanda il cambio", m.corrente == 0)
+	m.tick(51.0)
+	m.tick(53.0)
+	_prova("cambio missione: ferma da 30 s → parte la successiva", m.corrente == 1)
+	m.evento("spinner", "s1", Vector2.ZERO, 54.0)
+	m.tick(57.0)
+	_prova("cambio missione: finita l'altra, torna quella saltata", m.completate.has("facile") and m.corrente == 0)
+	var d2 := d.duplicate(true)
+	d2["missioni_avvio"] = {"tipo": "subito"}
+	mr = _m(d2)
+	m = mr[0]
+	m.tick(200.0)
+	_prova("cambio missione spento (come prima): si resta sulla missione", m.corrente == 0)

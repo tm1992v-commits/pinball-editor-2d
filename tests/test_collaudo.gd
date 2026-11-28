@@ -45,6 +45,7 @@ func _esegui() -> void:
 	await _bordi_e_luci()
 	await _funzioni()
 	await _varchi_piano()
+	await _barra_mobile()
 	await _incroci_gioco()
 	await _pannello()
 	print("\n==== COLLAUDO: %d OK, %d FALLITI ====" % [ok, falliti.size()])
@@ -582,6 +583,47 @@ func _dove_finisce(p: ProgettoEditor, nome: String, da: Vector2, vel: Vector2) -
 	await get_tree().physics_frame
 	return dove
 
+## Barra orizzontale da (230,500) a (400,500): «sinistra» guardando da inizio a fine = sopra (y minore).
+func _barra_mobile() -> void:
+	var p := ProgettoEditor.new()
+	p.esegui({"comando": "nuovo", "modello": "base", "nome": "Barra"})
+	var rb := p.esegui({"comando": "aggiungi", "tipo": "porte", "id": "barra", "punti": [[230, 500], [400, 500]],
+		"valori": {"stile": "barra", "apre_con": "pallina", "lato_pallina": "sinistra", "tempo_aperta": 0.8}})
+	_prova(rb.get("ok", false) and str(p.pezzo("barra").get("stile", "")) == "barra", "barra mobile: si aggiunge come porta con aspetto «barra»")
+	var t := await _tavolo_prova(p, "barra1")
+	var b1 := t.genera_pallina(Vector2(315, 420), Vector2(0, 900))
+	await _passi(40)
+	_prova(b1.global_position.y > 520.0, "barra mobile: la pallina che arriva dal lato scelto la apre e passa (y = %.0f)" % b1.global_position.y)
+	t.togli_tutte()
+	await _passi(320)          # la fisica va a 240 passi al secondo: 320 passi = 1,3 s (tempo_aperta 0,8 s)
+	_prova(not t.porte_aperte["barra"], "barra mobile: si richiude da sola dopo il tempo scelto")
+	var b2 := t.genera_pallina(Vector2(315, 600), Vector2(0, -1400))
+	await _passi(60)
+	_prova(b2.global_position.y > 505.0 and not t.porte_aperte["barra"], "barra mobile: dall'altro lato resta chiusa e la pallina rimbalza (y = %.0f)" % b2.global_position.y)
+	t.queue_free()
+	await get_tree().physics_frame
+	# al LANCIO
+	p.esegui({"comando": "imposta", "id": "barra", "campo": "apre_con", "valore": "lancio"})
+	t = await _tavolo_prova(p, "barra2")
+	_prova(not t.porte_aperte["barra"], "barra mobile «al lancio»: chiusa prima del lancio")
+	t._segnala("lancio", "lancio", Vector2.ZERO)
+	await _passi(2)
+	_prova(t.porte_aperte["barra"], "barra mobile «al lancio»: si apre quando parte la pallina")
+	t.queue_free()
+	await get_tree().physics_frame
+	# colpendo un PEZZO
+	p.esegui({"comando": "imposta", "id": "barra", "campo": "apre_con", "valore": "colpo"})
+	p.esegui({"comando": "imposta", "id": "barra", "campo": "pezzo", "valore": "bumper_x"})
+	t = await _tavolo_prova(p, "barra3")
+	t._segnala("bumper", "altro", Vector2.ZERO)
+	await _passi(2)
+	var chiusa_altro: bool = not t.porte_aperte["barra"]
+	t._segnala("bumper", "bumper_x", Vector2.ZERO)
+	await _passi(2)
+	_prova(chiusa_altro and t.porte_aperte["barra"], "barra mobile «colpo»: si apre solo col pezzo scelto")
+	t.queue_free()
+	await get_tree().physics_frame
+
 func _aspetta(ev: String, max_s := 1.5) -> bool:
 	for i in int(max_s * 60.0):
 		if eventi.has(ev):
@@ -594,7 +636,7 @@ func _passi(n: int) -> void:
 		await get_tree().physics_frame
 
 func _pannello() -> void:
-	var ed: Node = load("res://editor/editor.tscn").instantiate()
+	var ed: Node = load("res://addons/pinball_editor_2d/editor/editor.tscn").instantiate()
 	add_child(ed)
 	await get_tree().process_frame
 	for k in SchedeEditor.ORDINE:

@@ -1,0 +1,19 @@
+[remap]
+
+importer="csv_translation"
+type="Translation"
+uid="uid://d1dl2p4hh43ah"
+
+[deps]
+
+files=["res://docs/research/vpx_files_licences.category.translation", "res://docs/research/vpx_files_licences.marker.translation"]
+
+source_file="res://docs/research/vpx_files_licences.csv"
+dest_files=["res://docs/research/vpx_files_licences.category.translation", "res://docs/research/vpx_files_licences.marker.translation"]
+
+[params]
+
+compress=1
+delimiter=0
+unescape_keys=false
+unescape_translations=true

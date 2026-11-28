@@ -1,0 +1,15 @@
+#!/usr/bin/env python
+# Pinball Editor 2D - native part of the VPX physics (GDExtension). Build:
+#   scons platform=linux target=template_release            (Linux x86_64)
+#   scons platform=windows target=template_release          (Windows x86_64, needs MinGW)
+#   scons platform=android arch=arm64 target=template_release  (Android, needs the Android NDK)
+#   scons platform=linux arch=arm64 target=template_release (Raspberry Pi 4/5 64-bit, on the Pi or with a cross compiler)
+# The library goes to ../addons/pinball_editor_2d/motore_vpx/bin/ (PINBALL_VPX_BIN changes it).
+import os
+env = SConscript("godot-cpp/SConstruct")
+env.Append(CPPPATH=["src/"])
+sources = Glob("src/*.cpp")
+dest = os.environ.get("PINBALL_VPX_BIN", "../addons/pinball_editor_2d/motore_vpx/bin")
+library = env.SharedLibrary("{}/libpinball_vpx{}{}".format(dest, env["suffix"], env["SHLIBSUFFIX"]), source=sources)
+env.NoCache(library)
+Default(library)

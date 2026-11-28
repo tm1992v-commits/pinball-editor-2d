@@ -12,17 +12,17 @@ config_version=5
 
 config/name="Pinball Editor 2D"
 config/description="Pinball Editor 2D: editor e motore dei flipper 2D."
-run/main_scene="res://scenes/main.tscn"
+run/main_scene="res://addons/pinball_editor_2d/scenes/main.tscn"
 config/features=PackedStringArray("4.7", "GL Compatibility")
 boot_splash/bg_color=Color(0.03, 0.03, 0.04, 1)
 boot_splash/show_image=false
-config/icon="res://interfaccia/icona/icona.png"
+config/icon="res://addons/pinball_editor_2d/interfaccia/icona/icona.png"
 
 [autoload]
 
-Parametri="*res://motore/parametri.gd"
-Audio="*res://motore/audio.gd"
-Comandi="*res://motore/comandi.gd"
+Parametri="*res://addons/pinball_editor_2d/motore/parametri.gd"
+Audio="*res://addons/pinball_editor_2d/motore/audio.gd"
+Comandi="*res://addons/pinball_editor_2d/motore/comandi.gd"
 
 [display]
 
@@ -33,6 +33,10 @@ window/size/window_height_override=800
 window/stretch/mode="canvas_items"
 window/stretch/aspect="expand"
 window/handheld/orientation=1
+
+[editor_plugins]
+
+enabled=PackedStringArray("res://addons/pinball_editor_2d/plugin.cfg")
 
 [filesystem]
 

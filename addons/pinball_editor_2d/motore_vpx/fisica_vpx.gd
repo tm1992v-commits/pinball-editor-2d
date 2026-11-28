@@ -1,0 +1,479 @@
+@tool
+## MOTORE FISICO DI VISUAL PINBALL X riscritto in GDScript (Pinball Editor 2D 0.36-dev, 28/11/2026, D-031).
+##
+## Derivato da Visual Pinball X (https://github.com/vpinball/vpinball), file src/physics/PhysicsEngine.cpp —
+## license: GPLv3+. Copyright (C) The Visual Pinball X developers (vedi CREDITS.md).
+## Stesso ciclo di VPX: passi fissi da 1 ms; in ogni passo le velocità (gravità, pezzi che si muovono), poi
+## PhysicsSimulateCycle: si cerca il primo urto nel tempo, si sposta tutto fino a lì, si risolve l'urto, poi i
+## contatti a riposo, e si ripete fino alla fine del passo. Lavora con gli oggetti d'urto che la cottura di VPX
+## esporta (editor2d.json → «urti_tutti»), in unità VPX: VPU (0,53975 mm) e VPT (10 ms).
+## Al posto del quadtree di VPX c'è una griglia (stesso risultato: trova solo gli oggetti vicini alla pallina).
+## Questo file è distribuito sotto GPLv3+ come il resto dell'editor.
+class_name FisicaVPX
+extends RefCounted
+
+const U = preload("res://addons/pinball_editor_2d/motore_vpx/urti_vpx.gd")
+const CELLA := 32.0
+
+var profilo := U.Profilo.V10_8
+var gravita := Vector3(0, 0, -U.GRAVITYCONST)
+var accel_mobile := Vector3.ZERO        # spinte del mobile (nudge): per ora zero
+var difficolta := 0.5
+var hard_scatter := 0.0                 # radianti (DefaultScatter del tavolo)
+var scambia_palline := false
+var tempo_ms := 0
+
+var urti: Array = []                    # oggetti d'urto statici
+var mobili: Array = []                  # pezzi che si muovono (palette, spinner…): update_velocities/displacements
+var palette: Array = []                 # per il tempo d'arrivo al fermo
+var spinner: Array = []                 # PezziVPX.SpinnerVPX
+var cancelli: Array = []                # PezziVPX.CancelloVPX
+var molle: Array = []                   # PezziVPX.MollaVPX
+var buche: Array = []                   # BucaVPX (kicker)
+var bersagli := {}                      # nome del pezzo (minuscolo) → BersagliVPX.Bersaglio
+var palline: Array = []
+var piano: U.HitPlane
+var vetro: U.HitPlane
+var piano_implicito := true             # VPX: piano di gioco come piano infinito se il tavolo non ha una sua mesh
+var eventi: Array = []                  # [tipo, parte, pallina] per il gioco
+var _contatti: Array = []
+var _registra_contatti := false
+var _rng := RandomNumberGenerator.new()
+# griglia
+var _min := Vector2.ZERO
+var _nx := 1
+var _ny := 1
+var _celle: Array = []
+var _timbro: PackedInt32Array
+var _giro := 0
+var _prossimo_id := 1
+var conta_test := 0
+var conta_giri := 0                     # statistica: giri del ciclo degli urti
+## Parte C++ (GDExtension «StaticiVPX», motore_cpp/): fa i test d'urto delle forme fisse con lo stesso codice,
+## più veloce. Se la libreria non c'è (o MOTORE_VPX_SOLO_GDSCRIPT=1) tutto resta in GDScript: stessa fisica.
+var nativo = null
+var _nat_urti: Array = []               # forme fisse provate in C++ (indice = posto in StaticiVPX)
+var _nat_conta := 0
+var regole_pezzi := {}                  # "hit:sensore" → regole dello script (ScriptVPX)
+var _per_parte := {}                    # nome del pezzo (minuscolo) → oggetti d'urto statici
+var limiti_velocita: Array = []         # regole dello script del tavolo (ScriptVPX): {"max", "ogni_ms"}
+var _bb := PackedFloat32Array()         # riquadri degli oggetti, 6 numeri ciascuno (più veloce da controllare)
+var _nc := U.Coll.new()                 # evento di prova riusato (VPX ne crea uno nuovo: stesso risultato)                     # statistica: quanti test d'urto
+
+func _init(seme := 0) -> void:
+	_rng.seed = seme
+
+func rand_01() -> float:
+	return _rng.randf()
+
+func rand_m11() -> float:
+	return _rng.randf() * 2.0 - 1.0
+
+func evento(tipo: String, parte: String, palla) -> void:
+	eventi.append([tipo, parte, palla])
+	if not regole_pezzi.is_empty():
+		var q := ("unhit:" if tipo == "esce" else "hit:") + parte.to_lower()
+		if tipo in ["entra", "esce", "colpito"] and regole_pezzi.has(q):
+			# lo script del tavolo gira subito, dentro il passo fisico (come gli eventi di VPX)
+			for r in regole_pezzi[q]:
+				if r["cosa"] == "solido":
+					solido(r["pezzo"], r["valore"])
+				else:
+					var g = pezzo(r["pezzo"])
+					if g and g.has_method("apri"):
+						g.apri(r["valore"])
+
+## Regole dello script (ScriptVPX.analizza → «regole_pezzi»): da chiamare dopo prepara()
+func imposta_regole_pezzi(lista: Array) -> void:
+	regole_pezzi = {}
+	for r in lista:
+		var k: String = str(r["quando"]) + ":" + str(r["da"]).to_lower()
+		if not regole_pezzi.has(k):
+			regole_pezzi[k] = []
+		regole_pezzi[k].append(r)
+
+## Script: PEZZO.Collidable = v (tutti gli oggetti d'urto del pezzo, anche quelli mobili)
+func solido(nome: String, v: bool) -> void:
+	for u in _per_parte.get(nome.to_lower(), []):
+		u.enabled = v
+		sincronizza(u)
+	for m in mobili:
+		if m.parte.to_lower() == nome.to_lower():
+			m.enabled = v
+
+## Stato «attivo» di una forma nella parte C++ (acceso e non bersaglio abbattuto): da chiamare quando cambia
+func sincronizza(u) -> void:
+	if nativo != null and u.indice_nativo >= 0:
+		nativo.imposta_attivo(u.indice_nativo, u.enabled and not (u.bersaglio != null and u.bersaglio.is_dropped))
+
+func sincronizza_parte(nome: String) -> void:
+	for u in _per_parte.get(nome.to_lower(), []):
+		sincronizza(u)
+
+## Forma che la parte C++ sa provare (stesse funzioni di urti_vpx.gd), -1 = resta in GDScript (sensori, buche…)
+static func forma_nativa(u) -> int:
+	if u is U.TriggerLineSeg or u is U.TriggerHitCircle or u is BucaVPX or u.tipo_obj >= U.Tipo.TRIGGER:
+		return -1
+	if u is U.HitLine3D:
+		return 3
+	if u is U.HitLineZ:
+		return 2
+	if u is U.LineSeg:
+		return 0
+	if u is U.HitCircle:
+		return 1
+	if u is U.HitPoint:
+		return 4
+	if u is U.HitTriangle:
+		return 5
+	if u is U.Hit3DPoly:
+		return 6
+	return -1
+
+func _prepara_nativo() -> void:
+	nativo = null
+	_nat_urti = []
+	if OS.has_environment("MOTORE_VPX_SOLO_GDSCRIPT") or not ClassDB.class_exists("StaticiVPX"):
+		return
+	nativo = ClassDB.instantiate("StaticiVPX")
+	nativo.imposta_profilo109(profilo == U.Profilo.V10_9)
+	var resto: Array = []
+	for u in urti:
+		var fm := forma_nativa(u)
+		var i := -1
+		match fm:
+			0: i = nativo.aggiungi_linea(u.v1, u.v2, u.bb_min.z, u.bb_max.z, u.tipo_obj, u.ball_radius_end_tolerance)
+			1: i = nativo.aggiungi_cerchio(u.center, u.radius, u.bb_min.z, u.bb_max.z, u.tipo_obj)
+			2: i = nativo.aggiungi_linea_z(u.xy, u.zlow, u.zhigh, u.tipo_obj)
+			3: i = nativo.aggiungi_linea_3d(u.m, u.xy, u.zlow, u.zhigh, u.bb_min, u.bb_max, u.tipo_obj)
+			4: i = nativo.aggiungi_punto(u.p, u.tipo_obj)
+			5: i = nativo.aggiungi_triangolo(u.v[0], u.v[1], u.v[2], u.normal, u.tipo_obj)
+			6: i = nativo.aggiungi_poligono(u.pts, u.normal, u.tipo_obj)
+		if i < 0:
+			resto.append(u)
+			continue
+		u.indice_nativo = i
+		_nat_urti.append(u)
+	urti = resto
+	nativo.prepara(CELLA)
+	for u in _nat_urti:
+		sincronizza(u)
+
+# ------------------------------------------------------------------------------------------------- costruzione
+func aggiungi(u: U.Urto) -> void:
+	u.fisica = self
+	urti.append(u)
+
+func aggiungi_mobile(m) -> void:
+	m.fisica = self
+	if "base" in m and m.base:
+		m.base.fisica = self
+	mobili.append(m)
+
+## Spinner o cancelletto per nome del pezzo VPX (null se non c'è)
+func pezzo(nome: String):
+	for p in spinner + cancelli:
+		if p.parte == nome:
+			return p
+	return null
+
+## Paletta per nome del pezzo VPX (null se non c'è)
+## bersaglio per nome (IsDropped dello script: bersaglio(n).imposta_giu(true/false)), null se non c'è
+func bersaglio(nome: String):
+	return bersagli.get(nome.to_lower())
+
+## buca (kicker) per nome, null se non c'è
+func buca(nome: String):
+	for k in buche:
+		if k.parte.to_lower() == nome.to_lower():
+			return k
+	return null
+
+func paletta(nome: String):
+	for p in palette:
+		if p.parte == nome:
+			return p
+	return null
+
+## Prepara la griglia: va chiamata dopo aver aggiunto gli oggetti statici
+func prepara() -> void:
+	_prepara_nativo()
+	var lo := Vector2(INF, INF)
+	var hi := Vector2(-INF, -INF)
+	for u in urti:
+		lo = lo.min(Vector2(u.bb_min.x, u.bb_min.y))
+		hi = hi.max(Vector2(u.bb_max.x, u.bb_max.y))
+	if lo.x == INF:
+		lo = Vector2.ZERO
+		hi = Vector2(1000, 2000)
+	_min = lo - Vector2(CELLA, CELLA)
+	_nx = int((hi.x - _min.x) / CELLA) + 2
+	_ny = int((hi.y - _min.y) / CELLA) + 2
+	_celle = []
+	_celle.resize(_nx * _ny)
+	for i in _celle.size():
+		_celle[i] = []
+	_per_parte = {}
+	_bb = PackedFloat32Array()
+	_bb.resize(urti.size() * 6)
+	for k in urti.size():
+		var u = urti[k]
+		_bb[k * 6] = u.bb_min.x; _bb[k * 6 + 1] = u.bb_min.y; _bb[k * 6 + 2] = u.bb_min.z
+		_bb[k * 6 + 3] = u.bb_max.x; _bb[k * 6 + 4] = u.bb_max.y; _bb[k * 6 + 5] = u.bb_max.z
+		if u.parte != "":
+			var kp: String = u.parte.to_lower()
+			if not _per_parte.has(kp):
+				_per_parte[kp] = []
+			_per_parte[kp].append(u)
+		# anche i pezzi spenti stanno nella griglia: lo script li può riaccendere (Collidable = 1)
+		var x0 := clampi(int((u.bb_min.x - _min.x) / CELLA), 0, _nx - 1)
+		var x1 := clampi(int((u.bb_max.x - _min.x) / CELLA), 0, _nx - 1)
+		var y0 := clampi(int((u.bb_min.y - _min.y) / CELLA), 0, _ny - 1)
+		var y1 := clampi(int((u.bb_max.y - _min.y) / CELLA), 0, _ny - 1)
+		for y in range(y0, y1 + 1):
+			for x in range(x0, x1 + 1):
+				_celle[y * _nx + x].append(k)
+	for u in _nat_urti:
+		if u.parte != "":
+			var kn: String = u.parte.to_lower()
+			if not _per_parte.has(kn):
+				_per_parte[kn] = []
+			_per_parte[kn].append(u)
+	for i in _celle.size():
+		_celle[i] = PackedInt32Array(_celle[i])
+	_timbro = PackedInt32Array()
+	_timbro.resize(urti.size())
+
+func nuova_pallina(p: Vector3, v := Vector3.ZERO, raggio := 25.0, massa := 1.0) -> PallaVPX:
+	var b := PallaVPX.new()
+	b.fisica = self
+	b.pos = p
+	b.vel = v
+	b.radius = raggio
+	b.mass = massa
+	b.id = _prossimo_id
+	_prossimo_id += 1
+	palline.append(b)
+	return b
+
+func togli_pallina(b) -> void:
+	palline.erase(b)
+
+# ------------------------------------------------------------------------------------------------- passo
+## Avanza di n millisecondi (passi fissi di VPX)
+func avanza_ms(n := 1) -> void:
+	for _i in n:
+		# timer del tavolo: in VPX scattano all'inizio del passo, prima di velocità e urti (FireTimers)
+		for lv in limiti_velocita:
+			if (tempo_ms + 1) % int(lv["ogni_ms"]) == 0:
+				_limita(float(lv["max"]))
+		for m in mobili:
+			m.update_velocities()
+		for b in palline:
+			b.update_velocities()
+		simula_ciclo(U.PHYS_FACTOR)
+		tempo_ms += 1
+		for bz in bersagli.values():
+			bz.aggiorna(1.0)
+		for b in palline:
+			b.on_physic_step(tempo_ms)
+
+## Limitatore di velocità dello script (codice nostro, stesso effetto): se |vx| o |vy| supera il massimo la velocità
+## si riduce in proporzione; vale solo se vx (arrotondata) e vy non sono zero, come la condizione dello script
+func _limita(mx: float) -> void:
+	for b in palline:
+		if roundi(b.vel.x) != 0 and b.vel.y != 0.0:
+			var fx := absf(mx / b.vel.x)
+			var fy := absf(mx / b.vel.y)
+			if fx < 1.0:
+				b.vel.x *= fx
+				b.vel.y *= fx
+			if fy < 1.0:
+				b.vel.x *= fy
+				b.vel.y *= fy
+
+func _do_hit_test(b, u, c: U.Coll) -> void:
+	if u.bersaglio != null and u.bersaglio.is_dropped:
+		return                     # DoHitTest di VPX: i pezzi di un bersaglio abbattuto non si provano
+	var nc := _nc
+	nc.is_contact = false
+	nc.hitflag = false
+	nc.hitdistance = 0.0
+	nc.hit_org_normalvelocity = 0.0
+	nc.hitvel = Vector2.ZERO
+	var t: float = u.hit_test(b, c.hittime, nc)
+	if t >= 0.0 and t <= c.hittime:
+		nc.palla = b
+		nc.obj = u
+		nc.hittime = t
+		if not nc.is_contact or not _registra(nc.copia()):
+			c.palla = b; c.obj = u; c.hittime = t; c.hitdistance = nc.hitdistance; c.hitnormal = nc.hitnormal
+			c.hit_org_normalvelocity = nc.hit_org_normalvelocity; c.is_contact = nc.is_contact; c.hitflag = nc.hitflag
+			c.hitvel = nc.hitvel
+
+func _registra(nc: U.Coll) -> bool:
+	if _registra_contatti:
+		_contatti.append(nc)
+		return true
+	return false
+
+func _prova_statici(b) -> void:
+	if nativo != null:
+		_prova_nativi(b)
+	_giro += 1
+	var bmin: Vector3 = b.bb_min
+	var bmax: Vector3 = b.bb_max
+	var x0 := clampi(int((bmin.x - _min.x) / CELLA), 0, _nx - 1)
+	var x1 := clampi(int((bmax.x - _min.x) / CELLA), 0, _nx - 1)
+	var y0 := clampi(int((bmin.y - _min.y) / CELLA), 0, _ny - 1)
+	var y1 := clampi(int((bmax.y - _min.y) / CELLA), 0, _ny - 1)
+	for y in range(y0, y1 + 1):
+		for x in range(x0, x1 + 1):
+			for k in _celle[y * _nx + x]:
+				if _timbro[k] == _giro:
+					continue
+				_timbro[k] = _giro
+				var o: int = k * 6
+				if _bb[o + 3] < bmin.x or _bb[o] > bmax.x or _bb[o + 4] < bmin.y or _bb[o + 1] > bmax.y or _bb[o + 5] < bmin.z or _bb[o + 2] > bmax.z:
+					continue
+				var uk = urti[k]
+				if not uk.enabled:
+					continue
+				conta_test += 1
+				_do_hit_test(b, uk, b.coll)
+
+## Forme fisse nella parte C++: stesso ordine e stesse regole di _do_hit_test (contatti registrati, urto più vicino)
+func _prova_nativi(b) -> void:
+	var r: PackedFloat64Array = nativo.prova(b.pos, b.vel, b.radius, b.bb_min, b.bb_max, b.coll.hittime, _registra_contatti)
+	var cn: int = nativo.conta_test()
+	conta_test += cn - _nat_conta
+	_nat_conta = cn
+	var n := int(r[0])
+	for j in n:
+		var o := 1 + j * 9
+		var u = _nat_urti[int(r[o])]
+		if r[o + 8] > 0.5:
+			var nc := U.Coll.new()
+			nc.palla = b; nc.obj = u; nc.hittime = r[o + 1]; nc.hitdistance = r[o + 2]
+			nc.hitnormal = Vector3(r[o + 3], r[o + 4], r[o + 5]); nc.hit_org_normalvelocity = r[o + 6]; nc.is_contact = true
+			_contatti.append(nc)
+		else:
+			var c: U.Coll = b.coll
+			c.palla = b; c.obj = u; c.hittime = r[o + 1]; c.hitdistance = r[o + 2]
+			c.hitnormal = Vector3(r[o + 3], r[o + 4], r[o + 5]); c.hit_org_normalvelocity = r[o + 6]
+			c.is_contact = r[o + 7] > 0.5; c.hitflag = false; c.hitvel = Vector2.ZERO
+
+func _prova_dinamici(b) -> void:
+	for m in mobili:
+		if m.has_method("hit_test"):
+			if m.tipo_obj != U.Tipo.FLIPPER and (m.bb_max.x < b.bb_min.x or m.bb_min.x > b.bb_max.x or m.bb_max.y < b.bb_min.y or m.bb_min.y > b.bb_max.y or m.bb_max.z < b.bb_min.z or m.bb_min.z > b.bb_max.z):
+				continue    # come il quadtree di VPX: solo i pezzi il cui riquadro tocca quello della pallina
+			_do_hit_test(b, m, b.coll)
+	for o in palline:
+		if o != b and not (o.bb_max.x < b.bb_min.x or o.bb_min.x > b.bb_max.x or o.bb_max.y < b.bb_min.y or o.bb_min.y > b.bb_max.y):
+			_do_hit_test(b, o, b.coll)
+
+## PhysicsSimulateCycle
+func simula_ciclo(dtime: float) -> void:
+	var static_cnts := U.STATICCNTS
+	for b in palline:
+		b.calc_bbox()
+	var giri := 0
+	while dtime > 0.0:
+		giri += 1
+		conta_giri += 1
+		if giri > 30 and OS.has_environment("BANCO_TRACCIA"):
+			for bb in palline:
+				print("  giro ", giri, " dt ", dtime, " obj ", (bb.coll.obj.get_script().get_global_name() if bb.coll.obj else "-"), " ", (bb.coll.obj.parte if bb.coll.obj else ""), " t ", bb.coll.hittime, " d ", bb.coll.hitdistance, " pos ", bb.pos, " vel ", bb.vel)
+		if giri > 1000:
+			# sicurezza (non in VPX, che fa lo stesso con il limite di tempo per fotogramma): mai bloccare il gioco
+			push_warning("FisicaVPX: ciclo senza fine a %d ms" % tempo_ms)
+			break
+		var hittime := dtime
+		for f in palette:
+			var fh: float = f.tempo_al_fermo()
+			if fh > 0.0 and fh <= hittime:
+				hittime = fh
+		_registra_contatti = true
+		_contatti.clear()
+		for b in palline:
+			if b.locked_in_kicker:
+				continue
+			b.coll.hittime = hittime
+			b.coll.obj = null
+			if piano_implicito:
+				_do_hit_test(b, piano, b.coll)
+			_do_hit_test(b, vetro, b.coll)
+			if rand_01() < 0.5:
+				_prova_dinamici(b)
+				_prova_statici(b)
+			else:
+				_prova_statici(b)
+				_prova_dinamici(b)
+			var htz: float = b.coll.hittime
+			if htz < 0.0:
+				b.coll.obj = null
+			if b.coll.obj and htz <= hittime:
+				hittime = htz
+				if hittime < U.STATICTIME:
+					static_cnts -= 1
+					if static_cnts < 0:
+						static_cnts = 0
+						hittime = U.STATICTIME
+		_registra_contatti = false
+		if hittime > U.STATICTIME:
+			static_cnts = U.STATICCNTS
+		for m in mobili:
+			m.update_displacements(hittime)
+		for b in palline:
+			b.update_displacements(hittime)
+		var i := 0
+		while i < palline.size():
+			var b = palline[i]
+			if b.coll.obj and b.coll.hittime <= hittime:
+				var o = b.coll.obj
+				o.collide(b.coll)
+				b.coll.obj = null
+				if i >= palline.size() or palline[i] != b:
+					continue
+			i += 1
+		# contatti
+		if profilo == U.Profilo.V10_9:
+			for b in palline:
+				b.contact_delta_v = Vector3.ZERO
+			var avanti := rand_01() < 0.5
+			for passo in 2:
+				for k in _contatti.size():
+					var ct: U.Coll = _contatti[k if avanti else _contatti.size() - 1 - k]
+					if (ct.obj.tipo_obj == U.Tipo.BALL) == (passo == 0):
+						ct.obj.contact(ct, hittime)
+		else:
+			if rand_01() < 0.5:
+				for ct in _contatti:
+					ct.obj.contact(ct, hittime)
+			else:
+				for k in range(_contatti.size() - 1, -1, -1):
+					_contatti[k].obj.contact(_contatti[k], hittime)
+		_contatti.clear()
+		_spin_hack()
+		dtime -= hittime
+		scambia_palline = not scambia_palline
+
+## C_BALL_SPIN_HACK di VPX: frena la rotazione delle palline quasi ferme
+func _spin_hack() -> void:
+	for b in palline:
+		if b.coll.hitdistance >= U.PHYS_TOUCH:
+			continue
+		var o0 = b.old_position(tempo_ms - 90)
+		if o0 == null:
+			continue
+		var o1 = b.old_position(tempo_ms - 80)
+		if o1 == null:
+			continue
+		var d0: Vector3 = o0 - b.pos
+		var d1: Vector3 = o1 - b.pos
+		var mag := d0.x * d0.x + d0.y * d0.y
+		var mag2 := d1.x * d1.x + d1.y * d1.y
+		var th: float = (b.angmom.x * b.angmom.x + b.angmom.y * b.angmom.y) / maxf(mag, mag2)
+		if not U.non_valido(th) and th > 666.0:
+			b.angmom *= clampf(1.0 - (th - 666.0) / 10000.0, 0.23, 1.0)

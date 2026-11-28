@@ -187,6 +187,15 @@ func _ready() -> void:
 		_prova("tavolo pronto «%s» si apre" % m["id"], q2.esegui({"comando": "nuovo", "modello": m["id"], "nome": "x"})["ok"])
 		if m["id"] != "z_space_esempio":
 			_prova("tavolo pronto «%s»: nessun varco pericoloso" % m["id"], ControlliEditor.varchi(q2.desc).is_empty())
+	# B2 (26/11): tavoli pronti nostri al posto di quelli di VPX (vietati): Dimostrativo e Luci
+	var ids: Array = pronti.map(func(x): return x["id"])
+	_prova("B2: ci sono i tavoli pronti Dimostrativo e Luci", "demo" in ids and "luci" in ids)
+	var q_demo := ProgettoEditor.new()
+	q_demo.esegui({"comando": "nuovo", "modello": "demo", "nome": "d"})
+	_prova("B2 Dimostrativo: rampe incrociate, binario, nastro, missioni pronte e attesa", q_demo.desc["rampe"].size() == 3 and q_demo.desc["nastri"].size() == 1 and q_demo.desc["missioni"].size() >= 8 and str(q_demo.desc["attesa"].get("spettacolo", "")) != "")
+	var q_luci := ProgettoEditor.new()
+	q_luci.esegui({"comando": "nuovo", "modello": "luci", "nome": "l"})
+	_prova("B2 Luci: 30 luci in più, 4 spettacoli, luci sui colpi", q_luci.desc["inserti"].size() >= 30 and (q_luci.desc["spettacoli"] as Dictionary).size() == 4 and not (q_luci.desc.get("luci_eventi", {}) as Dictionary).is_empty())
 	var q3 := ProgettoEditor.new()
 	q3.esegui({"comando": "nuovo", "modello": "classico", "nome": "x", "forma": "arco"})
 	_prova("tavolo pronto con altra forma", q3.desc["forma"]["r_sx"] > 300.0 and q3.desc["bumper"].size() == 3)
@@ -352,6 +361,203 @@ func _ready() -> void:
 	fw_d.close()
 	_prova("v0.22 tavolo a due piani rifiutato con spiegazione", not ProgettoEditor.new().esegui({"comando": "importa_flipper", "file": f_due})["ok"])
 	_prova("v0.22 file non tavolo rifiutato", not qe.esegui({"comando": "importa_flipper", "file": f_img})["ok"])
+	# v0.33: convertitore VPX (pack scritto qui, dati nostri)
+	var vx_dir := ProjectSettings.globalize_path("user://prova_vpx_pack")
+	DirAccess.make_dir_recursive_absolute(vx_dir.path_join("parts"))
+	var vx_scrivi := func(n: String, d: Dictionary) -> void:
+		var vx_f := FileAccess.open(vx_dir.path_join(n), FileAccess.WRITE)
+		vx_f.store_string(JSON.stringify(d))
+		vx_f.close()
+	var vx_dp := func(pts: Array, liscio := false, fionda := -1) -> Array:
+		var out: Array = []
+		for i in pts.size():
+			out.append({"center": {"x": pts[i][0], "y": pts[i][1]}, "smooth": liscio, "slingshot": i == fionda})
+		return out
+	vx_scrivi.call("manifest.json", {"$type": "manifest", "name": "Mini VPX"})
+	vx_scrivi.call("table.json", {"$type": "table", "left": 0, "top": 0, "right": 952, "bottom": 2162})
+	vx_scrivi.call("parts/LeftFlipper.json", {"$type": "flipper", "center": {"x": 278, "y": 1803}, "flipper_radius_max": 130, "base_radius": 21.5})
+	vx_scrivi.call("parts/RightFlipper.json", {"$type": "flipper", "center": {"x": 596, "y": 1803}, "flipper_radius_max": 130, "base_radius": 21.5})
+	vx_scrivi.call("parts/Bumper1.json", {"$type": "bumper", "center": {"x": 400, "y": 600}, "radius": 45})
+	vx_scrivi.call("parts/Isola.json", {"$type": "surface", "collidable": true, "height_top": 50, "dragpoints": vx_dp.call([[300, 900], [400, 1000], [300, 1100]], false, 1)})
+	vx_scrivi.call("parts/Deco.json", {"$type": "surface", "collidable": false, "dragpoints": vx_dp.call([[10, 10], [20, 10], [20, 20]])})
+	vx_scrivi.call("parts/Drain.json", {"$type": "kicker", "center": {"x": 437, "y": 2100}, "radius": 25})
+	vx_scrivi.call("parts/Pin1.json", {"$type": "rubber", "collidable": true, "height": 25, "dragpoints": vx_dp.call([[100, 800], [110, 800], [110, 810], [100, 810]], true)})
+	vx_scrivi.call("parts/Plunger.json", {"$type": "plunger", "center": {"x": 901, "y": 2093}, "width": 25, "stroke": 180, "park_position": 0.1667})
+	vx_scrivi.call("parts/Mesh.json", {"$type": "primitive"})
+	var vx_q := ProgettoEditor.new()
+	var vx_r := vx_q.esegui({"comando": "importa_vpx", "file": vx_dir})
+	_prova("v0.33 VPX: tavolo convertito (palette sx/dx, bumper, muro pieno con fionda, scarico, paletto)", vx_r["ok"]
+		and vx_q.trova("sx").size() == 2 and vx_q.trova("dx").size() == 2 and vx_q.desc["bumper"].size() == 1
+		and vx_q.desc["muri"].filter(func(m): return m["id"] == "isola" and m.get("pieno", false) and m["fionda"][1]).size() == 1
+		and vx_q.desc["buche"].filter(func(b): return b["tipo"] == "scarico").size() == 1 and vx_q.desc["elastici"].size() == 1)
+	_prova("v0.33 VPX: misure in mm (1 unità = 0,54 mm) e lancio sulla molla", absf(vx_q.desc["dimensioni"].x - 514.0) < 1.0
+		and absf(vx_q.desc["bumper"][0]["pos"].x - 215.9) < 0.5 and vx_q.desc["lancio"]["pos"].x > vx_q.desc["lancio"]["corsia_x"])
+	_prova("v0.33 VPX: niente muri decorativi né oggetti 3D", vx_q.trova("deco").is_empty() and int(vx_r["saltati"].values().reduce(func(a, b): return a + b, 0)) == 2)
+	_prova("v0.33 VPX: file sbagliati rifiutati con spiegazione", not ProgettoEditor.new().esegui({"comando": "importa_vpx", "file": f_img})["ok"]
+		and not ProgettoEditor.new().esegui({"comando": "importa_vpx", "file": "/tmp/non_esiste.vpx"})["ok"])
+	# v0.34: convertitore VPX, trucchi dei tavoli (guide fatte con rampe strette, pezzi sospesi, palette-motorino)
+	var v4_dir := ProjectSettings.globalize_path("user://prova_vpx_pack_034")
+	DirAccess.make_dir_recursive_absolute(v4_dir.path_join("parts"))
+	var v4_scrivi := func(n: String, d: Dictionary) -> void:
+		var v4_f := FileAccess.open(v4_dir.path_join(n), FileAccess.WRITE)
+		v4_f.store_string(JSON.stringify(d))
+		v4_f.close()
+	var v4_dp := func(pts: Array) -> Array:
+		return pts.map(func(q): return {"center": {"x": q[0], "y": q[1]}, "smooth": false, "slingshot": false})
+	v4_scrivi.call("manifest.json", {"$type": "manifest", "name": "Trucchi VPX"})
+	v4_scrivi.call("table.json", {"$type": "table", "left": 0, "top": 0, "right": 952, "bottom": 2162})
+	v4_scrivi.call("parts/LeftFlipper.json", {"$type": "flipper", "center": {"x": 278, "y": 1803}, "flipper_radius_max": 130, "base_radius": 21.5})
+	v4_scrivi.call("parts/RightFlipper.json", {"$type": "flipper", "center": {"x": 596, "y": 1803}, "flipper_radius_max": 130, "base_radius": 21.5})
+	v4_scrivi.call("parts/Motorino.json", {"$type": "flipper", "center": {"x": 40, "y": 2080}, "visible": false, "enabled": false})
+	v4_scrivi.call("parts/Guida.json", {"$type": "ramp", "width_bottom": 4, "width_top": 4, "height_bottom": 0, "height_top": 0,
+		"left_wall_height": 55, "right_wall_height": 55, "dragpoints": v4_dp.call([[860, 1740], [860, 1370]])})
+	v4_scrivi.call("parts/Led.json", {"$type": "ramp", "width_bottom": 20, "width_top": 20, "height_bottom": 51, "height_top": 51,
+		"left_wall_height": 0, "right_wall_height": 0, "dragpoints": v4_dp.call([[940, 1760], [940, 30]])})
+	v4_scrivi.call("parts/Grembiule.json", {"$type": "surface", "collidable": true, "height_bottom": 50, "height_top": 52,
+		"dragpoints": v4_dp.call([[870, 2140], [950, 2140], [950, 1910], [870, 1910]])})
+	var v4_q := ProgettoEditor.new()
+	var v4_r := v4_q.esegui({"comando": "importa_vpx", "file": v4_dir})
+	_prova("v0.34 VPX: la paletta nascosta e spenta (motorino dello script) non diventa la paletta sinistra", v4_r["ok"]
+		and v4_q.desc["palette"].size() == 2 and v4_q.desc["palette"].filter(func(e): return e["id"] == "sx")[0].get("vpx") == "LeftFlipper")
+	_prova("v0.34 VPX: rampa più stretta della pallina = guida sottile (muro), non una rampa", v4_q.desc["rampe"].is_empty()
+		and v4_q.desc["muri"].filter(func(m): return m.get("vpx") == "Guida" and not m.get("chiuso", true)).size() == 1)
+	_prova("v0.34 VPX: strisce sospese e grembiule sopra la pallina non fermano la pallina", v4_q.desc["muri"].filter(func(m): return m.get("vpx") in ["Led", "Grembiule"]).is_empty()
+		and v4_q.desc.get("vpx_tavolo", Vector2.ZERO) == Vector2(952, 2162))
+	_prova("v0.34 VPX: rampa fatta di più pezzi = un giro conta una rampa", bool(v4_q.desc.get("rampe_catena_una", false)))
+	var mz := ImportaVPX.mezze_rampa({"width_bottom": 130.0, "width_top": 60.0})
+	_prova("v0.34 VPX: pareti della rampa larghe come in VPX, si stringono verso la fine (%s)" % str(mz),
+		absf(float(mz[0][1]) - 130.0 * ImportaVPX.MM * 0.5) < 0.01 and absf(float(mz[1][1]) - 60.0 * ImportaVPX.MM * 0.5) < 0.01)
+	_prove_copertura_vpx()
+	_prove_motore_fisico()
+	# v0.34: grafica cotta da VPX (cottura finta scritta qui: vista dall'alto, 1 unità VPX = 0,5 px, spostata di 10 px)
+	var ck_dir := ProjectSettings.globalize_path("user://prova_cottura_2d")
+	DirAccess.make_dir_recursive_absolute(ck_dir)
+	var ck_W := 500.0
+	var ck_H := 1110.0
+	var ck_vp := [1.0 / ck_W, 0.0, 0.0, 0.0, 0.0, -1.0 / ck_H, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 21.0 / ck_W - 1.0, 1.0 - 21.0 / ck_H, 0.0, 1.0]
+	var ck_json := func(vp: Array) -> void:
+		var ff := FileAccess.open(ck_dir.path_join("play2d.json"), FileAccess.WRITE)
+		ff.store_string(JSON.stringify({"formato_versione": 1, "larghezza": ck_W, "altezza": ck_H, "inv_vp": Array(ImportaCottura._inverti(vp)),
+			"parti": [{"nome": "LeftFlipper", "tipo": "flipper", "fotogrammi": [
+				{"valore": 2.09, "x": 140, "y": 905, "w": 30, "h": 16, "u0": 0.0, "v0": 0.0, "u1": 30.0 / 64.0, "v1": 0.5},
+				{"valore": 1.19, "x": 140, "y": 895, "w": 30, "h": 16, "u0": 0.5, "v0": 0.0, "u1": 0.5 + 30.0 / 64.0, "v1": 0.5}]},
+				{"nome": "Lgi_grande", "tipo": "luce", "fotogrammi": [{"valore": 1.0, "x": 0, "y": 0, "w": 8, "h": 8, "u0": 0.0, "v0": 0.5, "u1": 0.125, "v1": 0.75}]}]}))
+		ff.close()
+	ck_json.call(ck_vp)
+	var ck_fondo := Image.create(int(ck_W), int(ck_H), false, Image.FORMAT_RGBA8)
+	ck_fondo.fill(Color(0.2, 0.3, 0.6))
+	ck_fondo.save_png(ck_dir.path_join("fondo.png"))
+	var ck_at := Image.create(64, 32, false, Image.FORMAT_RGBA8)
+	ck_at.fill_rect(Rect2i(0, 0, 30, 16), Color.RED)
+	ck_at.fill_rect(Rect2i(32, 0, 30, 16), Color.GREEN)
+	ck_at.fill_rect(Rect2i(0, 16, 8, 8), Color.YELLOW)
+	ck_at.save_png(ck_dir.path_join("atlas.png"))
+	var ck_r := vx_q.esegui({"comando": "importa_cottura", "cartella": ck_dir})
+	var ck_sx: Dictionary = vx_q.desc["palette"].filter(func(e): return e["id"] == "sx")[0]
+	_prova("v0.34 cottura: fondo e paletta sx con 2 immagini (riposo e alzata), muri «solo fisica»", ck_r["ok"]
+		and vx_q.desc.get("fondo") == "fondo_tavolo" and Cotto.ha(ck_sx) and ck_sx["cotto"]["img"].size() == 2
+		and is_equal_approx(float(ck_sx["cotto"]["f"][1]), 1.0) and vx_q.desc["muri"].filter(func(m): return m["id"] != "sponda").all(func(m): return m.get("solo_fisica", false)))
+	# x = 140 px → (140 − 10) / 0,5 = 260 unità VPX = 140,3 mm; nome VPX ricordato dal convertitore
+	_prova("v0.34 cottura: immagine al posto giusto in mm, pezzo riconosciuto dal nome VPX", absf(Rect2(ck_sx["cotto"]["rect"][0]).position.x - 140.3) < 1.0
+		and absf(Rect2(ck_sx["cotto"]["rect"][0]).size.x - 30.0 * 2.0 * ImportaVPX.MM) < 1.0 and ck_sx.get("vpx") == "LeftFlipper")
+	_prova("v0.34 cottura: luci d'ambiente contate a parte, immagini tenute alla pulizia", int(ck_r["mancanti"].size()) == 0
+		and vx_q.desc["immagini"].has(str(ck_sx["cotto"]["img"][1])) and Cotto.indice(ck_sx, 0.9) == 1 and Cotto.indice(ck_sx, 0.1) == 0)
+	_prova("v0.34 cottura: annulla toglie tutta la grafica cotta", vx_q.esegui({"comando": "annulla"})["ok"] and not vx_q.desc.has("fondo")
+		and not Cotto.ha(vx_q.desc["palette"].filter(func(e): return e["id"] == "sx")[0]))
+	# v0.34 (28/11): informazioni per l'editor scritte dalla cottura (editor2d.json): pallina vera e varchi «giusti giusti»
+	var ck_r0 := vx_q.esegui({"comando": "importa_cottura", "cartella": ck_dir})
+	_prova("v0.34 cottura senza editor2d.json: pallina di sempre, lo dice", ck_r0["ok"] and not vx_q.desc.has("raggio_pallina_vpx") and "senza informazioni" in str(ck_r0["messaggio"]))
+	vx_q.esegui({"comando": "annulla"})
+	var ck_ei := FileAccess.open(ck_dir.path_join("editor2d.json"), FileAccess.WRITE)
+	ck_ei.store_string(JSON.stringify({"formato_editor": 1, "pallina": {"raggio": 25.0}, "urti": [
+		{"parte": "A", "tipo": "linea", "z": [0, 50], "p": [100, 100, 100, 300]},
+		{"parte": "B", "tipo": "linea", "z": [0, 50], "p": [149.9, 100, 149.9, 300]},
+		{"parte": "C", "tipo": "linea", "z": [0, 50], "p": [300, 100, 300, 300]},
+		{"parte": "D", "tipo": "linea", "z": [0, 50], "p": [345, 100, 345, 300]},
+		{"parte": "Alto", "tipo": "linea", "z": [80, 120], "p": [400, 100, 400, 300]},
+		{"parte": "Alto2", "tipo": "linea", "z": [80, 120], "p": [449.9, 100, 449.9, 300]}]}))
+	ck_ei.close()
+	var ck_r2 := vx_q.esegui({"comando": "importa_cottura", "cartella": ck_dir})
+	_prova("v0.34 editor2d.json: pallina come in VPX meno la tolleranza (%.3f mm)" % float(vx_q.desc.get("raggio_pallina", 0)), ck_r2["ok"]
+		and absf(float(vx_q.desc.get("raggio_pallina", 0)) - (25.0 * ImportaVPX.MM - ImportaCottura.TOLLERANZA_VPX)) < 0.001)
+	_prova("v0.34 editor2d.json: solo il varco da 49,9 è «giusto giusto» (non quello stretto né quello in alto)", (vx_q.desc.get("vpx_varchi_stretti", []) as Array).size() == 1
+		and str(vx_q.desc["vpx_varchi_stretti"][0][2]) + str(vx_q.desc["vpx_varchi_stretti"][0][3]) == "AB")
+	vx_q.esegui({"comando": "annulla"})
+	DirAccess.remove_absolute(ck_dir.path_join("editor2d.json"))
+	var ck_prosp := ck_vp.duplicate()
+	ck_prosp[7] = 0.0004                  # prospettiva: il tavolo è più stretto in fondo
+	ck_json.call(ck_prosp)
+	_prova("v0.34 cottura in prospettiva rifiutata con spiegazione", not vx_q.esegui({"comando": "importa_cottura", "cartella": ck_dir})["ok"])
+	_prova("v0.34 spinner: i fotogrammi girano in tondo (0,97 è vicino a 0)", Cotto.indice({"cotto": {"f": [0.0, 0.5], "img": ["a", "b"], "ciclico": true}}, 0.97) == 0)
+	# v0.34 (28/11): luci dallo script VPX, pallina del tavolo, tabellone (.directb2s) — pack finto scritto qui
+	var ls_dir := ProjectSettings.globalize_path("user://prova_luci_script")
+	for sd in ["parts", "collections", "images"]:
+		DirAccess.make_dir_recursive_absolute(ls_dir.path_join(sd))
+	var ls_scrivi := func(n: String, testo: String) -> void:
+		var lf := FileAccess.open(ls_dir.path_join(n), FileAccess.WRITE)
+		lf.store_string(testo)
+		lf.close()
+	ls_scrivi.call("table.json", JSON.stringify({"$type": "table", "ball_image": "<None>"}))
+	ls_scrivi.call("collections/aGiLights.json", JSON.stringify({"parts": ["Gi1"]}))
+	for nl in [["Gi1", 0], ["LTarget", 0], ["LJack", 0], ["LSave", 0], ["LFissa", 1], ["LLampo", 2], ["LConta", 0]]:
+		ls_scrivi.call("parts/%s.json" % nl[0], JSON.stringify({"$type": "light", "state": nl[1]}))
+	ls_scrivi.call("script.vbs", "Sub GiOn\n For each bulb in aGiLights\n  bulb.State = 1\n Next\nEnd Sub\n" +
+		"Sub T1_Hit\n LTarget.State = 1 : LJack.State = 0\nEnd Sub\nSub StartJackpots\n LJack.State = 2\nEnd Sub\n" +
+		"Sub EnableBallSaver\n LSave.State = 2 ' salva\nEnd Sub\nSub UpdateBonus(n)\n LConta.State = n\nEnd Sub\n" +
+		"CustomBallImage(0) = \"ball\"\nSub ChangeBall(n)\n table1.BallImage = CustomBallImage(n)\nEnd Sub\n")
+	var ls_pal := Image.create(64, 64, false, Image.FORMAT_RGBA8)
+	ls_pal.fill(Color(0.8, 0.8, 0.9))
+	ls_pal.save_png(ls_dir.path_join("images/ball.png"))
+	var ls := LuciScriptVPX.analizza(ls_dir)
+	var ls_desc := {"bersagli": [{"id": "t1", "vpx": "T1"}], "inserti": []}
+	var ls_modi := {}
+	for nl in ["Gi1", "LTarget", "LJack", "LSave", "LFissa", "LLampo", "LConta"]:
+		var ins := {"id": nl.to_lower(), "luce_cotta": true}
+		LuciScriptVPX.applica(ins, nl, ls, ls_desc)
+		ls_desc["inserti"].append(ins)
+		ls_modi[nl] = [str(ins.get("luce_modo", "")), str(ins.get("luce_rif", ""))]
+	_prova("v0.34 luci dallo script: GI sempre accese, fisse e lampeggianti del tavolo " + str(ls_modi), ls_modi["Gi1"][0] == "accesa"
+		and ls_modi["LFissa"][0] == "accesa" and ls_modi["LLampo"][0] == "lampeggia")
+	_prova("v0.34 luci dallo script: bersaglio colpito, jackpot, salva-pallina; contatori lasciati ai mattoncini",
+		ls_modi["LTarget"] == ["colpito", "t1"] and ls_modi["LJack"][0] == "multiball" and ls_modi["LSave"][0] == "salva" and ls_modi["LConta"][0] == ""
+		and LuciScriptVPX.conta(ls_desc)["senza"] == 1)
+	var ls_mano := {"id": "x", "luce_modo": "missione_fatta"}
+	LuciScriptVPX.applica(ls_mano, "LTarget", ls, ls_desc)
+	_prova("v0.34 luci dallo script: la regola scelta a mano non si tocca", ls_mano["luce_modo"] == "missione_fatta")
+	_prova("v0.34 pallina: immagine messa dallo script del tavolo (BallImage)", LuciScriptVPX.immagine_pallina(ls_dir) == "ball")
+	# meccaniche dallo script: muro tolto/rimesso dai sensori = porta; disco ruotato in un timer = decorazione che gira
+	ls_scrivi.call("script.vbs", "Sub ApriVia_Hit\n Muretto.Collidable = 0\nEnd Sub\nSub ChiudiVia_Hit\n Muretto.Collidable = True\nEnd Sub\n" +
+		"Sub Gira_Timer\n Disco.RotZ = Disco.RotZ + 1\nEnd Sub\nSub Altro_Timer\n Fermo.RotZ = 5\nEnd Sub\n")
+	var mc_desc := {"vpx_pack": ls_dir, "muri": [{"id": "muretto", "vpx": "Muretto", "controllo": PackedVector2Array([Vector2(10, 10), Vector2(40, 10)])}, {"id": "altro", "vpx": "Altro"}],
+		"sensori": [{"id": "apri_via", "vpx": "ApriVia"}], "decorazioni": [{"id": "d1", "vpx": "Disco"}, {"id": "d2", "vpx": "Fermo"}]}
+	var mc := MeccanicheScriptVPX.applica(mc_desc)
+	_prova("v0.34 script: muro tolto dal sensore = porta che si apre passando sul sensore", mc["porte"] == 1 and mc_desc["muri"].size() == 1
+		and mc_desc["porte"][0]["apre_con"] == "colpo" and mc_desc["porte"][0]["pezzo"] == "apri_via")
+	_prova("v0.34 script: disco ruotato in un timer gira sempre, quello fermo no", mc["girano"] == 1 and mc_desc["decorazioni"][0].get("sempre") == "gira"
+		and not mc_desc["decorazioni"][1].has("sempre"))
+	var ls_disco := ImportaCottura._disco(ls_pal, 32)
+	_prova("v0.34 pallina: ritagliata rotonda (angoli trasparenti, centro pieno)", ls_disco.get_pixel(0, 0).a < 0.05 and ls_disco.get_pixel(16, 16).a > 0.95)
+	# tabellone: schienale .directb2s finto (XML con l'immagine in base64), cercato solo se il nome corrisponde
+	var tb_img := Image.create(40, 30, false, Image.FORMAT_RGBA8)
+	tb_img.fill(Color(0.9, 0.1, 0.2))
+	var tb_dir := ProjectSettings.globalize_path("user://prova_tabellone")
+	DirAccess.make_dir_recursive_absolute(tb_dir.path_join("mio_tavolo_pack"))
+	var tb_f := FileAccess.open(tb_dir.path_join("Mio Tavolo.directb2s"), FileAccess.WRITE)
+	tb_f.store_string("<?xml version=\"1.0\"?>\n<DirectB2SData Version=\"1.2\">\n<Name Value=\"Mio Tavolo\" />\n<Images>\n<BackglassImage Value=\"%s\" />\n</Images>\n</DirectB2SData>\n" % Marshalls.raw_to_base64(tb_img.save_png_to_buffer()))
+	tb_f.close()
+	var tb_letta := ImportaTabellone.leggi(tb_dir.path_join("Mio Tavolo.directb2s"))
+	_prova("v0.34 tabellone: immagine letta dallo schienale .directb2s", tb_letta != null and tb_letta.get_size() == Vector2i(40, 30))
+	_prova("v0.34 tabellone: trovato per nome del tavolo, mai quello di un altro tavolo",
+		ImportaTabellone.cerca([tb_dir.path_join("mio_tavolo_pack")]).ends_with("Mio Tavolo.directb2s")
+		and ImportaTabellone.cerca([tb_dir.path_join("altro_pack")]) == "" and ImportaTabellone.cerca([ls_dir]) == "")
+	var tb_q := ProgettoEditor.new()
+	tb_q.esegui({"comando": "nuovo", "modello": "base", "nome": "Tabellone"})
+	var tb_r := tb_q.esegui({"comando": "tabellone", "file": tb_dir.path_join("Mio Tavolo.directb2s")})
+	_prova("v0.34 tabellone: importato nel tavolo, fascia spostabile", tb_r["ok"] and tb_q.desc["tabellone"]["immagine"] == "tabellone_img"
+		and tb_q.desc["immagini"].has("tabellone_img") and tb_q.esegui({"comando": "tabellone", "taglio": 0.0})["ok"] and tb_q.desc["tabellone"]["taglio"] == 0.0)
+	_prova("v0.34 tabellone: togli = torna quello predefinito; annulla lo rimette", tb_q.esegui({"comando": "tabellone", "togli_immagine": true})["ok"]
+		and not tb_q.desc["tabellone"].has("immagine") and not tb_q.desc["immagini"].has("tabellone_img")
+		and tb_q.esegui({"comando": "annulla"})["ok"] and tb_q.desc["tabellone"].get("immagine") == "tabellone_img")
 	# v0.25: per chi non programma (tema, gruppi pronti, «Sistema tu»)
 	var qg := ProgettoEditor.new()
 	qg.esegui({"comando": "nuovo", "modello": "base", "nome": "Guidato"})
@@ -384,7 +590,7 @@ func _ready() -> void:
 	_prova("v0.23 segreto tolto", qsg.desc["segreti"].is_empty())
 	_prova("v0.23 classifica spenta e riaccesa", qsg.esegui({"comando": "classifica", "attiva": false})["ok"] and qsg.desc["classifica"] == false and qsg.esegui({"comando": "classifica", "attiva": true})["ok"])
 	# v0.21: font e tabellone
-	var rfo := qe.esegui({"comando": "importa_font", "file": ProjectSettings.globalize_path("res://interfaccia/font/NotoSansDisplay-Bold.ttf"), "per": "font_titolo"})
+	var rfo := qe.esegui({"comando": "importa_font", "file": ProjectSettings.globalize_path("res://addons/pinball_editor_2d/interfaccia/font/NotoSansDisplay-Bold.ttf"), "per": "font_titolo"})
 	_prova("v0.21 font importato nel tavolo e scelto per i titoli", rfo["ok"] and qe.desc["font_file"].has(rfo["nome"]) and qe.desc["menu"]["font_titolo"] == rfo["nome"])
 	_prova("v0.21 il font importato si carica (menu e tabellone)", Hud.font_di(qe.desc, rfo["nome"], "serif") is FontFile)
 	_prova("v0.21 font importato nel registro licenze", qe.asset_usati().any(func(a): return a["chiave"] == "font:" + str(rfo["nome"])))
@@ -698,10 +904,65 @@ func _ready() -> void:
 	_prova("ventaglio: 4 tiri dalla paletta, dalla base alla punta", rv["ok"] and gs.ultima_traccia["tiri"].size() == 4 and gs.ultima_traccia["tiri"][3]["frazione"] > gs.ultima_traccia["tiri"][0]["frazione"] and gs.ultima_traccia["tiri"][2]["punti"].size() > 10)
 	var rc := gs.esegui({"comando": "calore", "secondi": 10})
 	_prova("mappa di calore: quadretti contati giocando da solo", rc["ok"] and (gs.ultima_traccia["calore"] as Dictionary).size() > 20)
+	var gf := ProgettoEditor.new()
+	gf.esegui({"comando": "nuovo", "modello": "base", "nome": "Fondo"})
+	gf.esegui({"comando": "aggiungi", "tipo": "bumper", "id": "f1", "pos": [200, 300]})
+	gf.esegui({"comando": "aggiungi", "tipo": "bumper", "id": "f2", "pos": [400, 300]})
+	gf.esegui({"comando": "aggiungi", "tipo": "bumper", "id": "f3", "pos": [300, 600]})
+	gf.esegui({"comando": "aggiungi", "tipo": "decorazioni", "id": "fondo", "pos": [317, 620]})
+	var rfi32 := gf.esegui({"comando": "immagine", "id": "fondo", "file": ProjectSettings.globalize_path("res://addons/pinball_editor_2d/interfaccia/icona/icona.png"), "dim": [600, 1150]})
+	var vf := VistaTavolo.new()
+	vf.progetto = gf
+	vf.size = Vector2(800, 1000)
+	add_child(vf)
+	vf.adatta()
+	_prova("v0.32: l'immagine grande sul piano è riconosciuta come FONDO", rfi32["ok"] and vf.fondo("fondo") and not vf.fondo("f1"))
+	var ec := InputEventMouseButton.new()
+	ec.button_index = MOUSE_BUTTON_LEFT
+	ec.ctrl_pressed = true
+	for q32 in [Vector2(200, 300), Vector2(400, 300)]:
+		ec.position = vf.px(q32)
+		ec.pressed = true
+		vf._gui_input(ec)
+		ec.pressed = false
+		vf._gui_input(ec)
+	_prova("v0.32: Ctrl+clic aggiunge i pezzi alla scelta", vf.selezionati.size() == 2 and "f1" in vf.selezionati and "f2" in vf.selezionati)
+	ec.position = vf.px(Vector2(200, 300))
+	ec.pressed = true
+	vf._gui_input(ec)
+	ec.pressed = false
+	vf._gui_input(ec)
+	_prova("v0.32: Ctrl+clic su un pezzo già scelto lo toglie", vf.selezionati == ["f2"])
+	# Ctrl+rettangolo intorno a f3 (sopra il fondo): AGGIUNGE f3, il fondo non entra
+	ec.position = vf.px(Vector2(250, 550))
+	ec.pressed = true
+	vf._gui_input(ec)
+	_muovi(vf, Vector2(350, 650))
+	ec.position = vf.px(Vector2(350, 650))
+	ec.pressed = false
+	vf._gui_input(ec)
+	_prova("v0.32: Ctrl+rettangolo aggiunge (f2 resta, entra f3, il fondo no)", vf.selezionati.size() == 2 and "f3" in vf.selezionati and "f2" in vf.selezionati and not "fondo" in vf.selezionati)
+	# trascinare SENZA Ctrl partendo dal fondo non lo sposta: è un rettangolo
+	vf.seleziona("")
+	var pos_fondo: Vector2 = gf.pezzo("fondo")["pos"]
+	_clic(vf, Vector2(150, 250), true)
+	_muovi(vf, Vector2(450, 350))
+	_clic(vf, Vector2(450, 350), false)
+	_prova("v0.32: trascinare sul fondo = rettangolo (fondo fermo, scelti f1 e f2)", Vector2(gf.pezzo("fondo")["pos"]) == pos_fondo and vf.selezionati.size() == 2 and not "fondo" in vf.selezionati)
+	_clic(vf, Vector2(330, 450), true)
+	_clic(vf, Vector2(330, 450), false)
+	_prova("v0.32: un clic corto sul fondo lo sceglie %s" % str(vf.selezionati), vf.selezionati == ["fondo"])
+	vf.queue_free()
+	var senza_guida: Array = []
+	for kg in SchedeEditor.ORDINE:
+		var kk: String = "preset:fionda" if kg == "fionde" else kg
+		if not GuidaPezzi.GUIDA.has(kk):
+			senza_guida.append(kk)
+	_prova("v0.32: ogni pezzo della barra ha la sua spiegazione %s" % str(senza_guida), senza_guida.is_empty() and GuidaPezzi.testo("bumper").contains("COME CONVIENE USARLO"))
 	# controllo di sicurezza (24/11): tutti gli script dell'editor e del gioco si caricano senza errori
 	var rotti: Array = []
-	for f_scr in ["res://editor/editor.gd", "res://editor/vista_tavolo.gd", "res://editor/simulatore.gd", "res://motore/main.gd",
-			"res://interfaccia/menu.gd", "res://interfaccia/hud.gd", "res://grafica/vista_2d.gd", "res://tools/tracciatore.gd", "res://tools/caccia_incastri.gd"]:
+	for f_scr in ["res://addons/pinball_editor_2d/editor/editor.gd", "res://addons/pinball_editor_2d/editor/vista_tavolo.gd", "res://addons/pinball_editor_2d/editor/simulatore.gd", "res://addons/pinball_editor_2d/motore/main.gd",
+			"res://addons/pinball_editor_2d/interfaccia/menu.gd", "res://addons/pinball_editor_2d/interfaccia/hud.gd", "res://addons/pinball_editor_2d/grafica/vista_2d.gd", "res://tools/tracciatore.gd", "res://tools/caccia_incastri.gd"]:
 		var sc = load(f_scr)
 		if sc == null or not (sc as Script).can_instantiate():
 			rotti.append(f_scr)
@@ -711,6 +972,83 @@ func _ready() -> void:
 	get_tree().quit(0 if falliti == 0 else 1)
 
 ## Il mouse sulla vista: clic per aggiungere, clic per scegliere, trascinamento, muro a punti.
+## v0.35 (28/11): rapporto di copertura VPX, uguale per tutti i tavoli (editor/copertura_vpx.gd)
+func _prove_copertura_vpx() -> void:
+	var pred = JSON.parse_string(FileAccess.get_file_as_string(CoperturaVPX.PREDEFINITI))
+	var cat = JSON.parse_string(FileAccess.get_file_as_string(CoperturaVPX.CAMPI))
+	_prova("v0.35 copertura: predefiniti e categorie di VPX per tutti i 23 tipi di pezzo", pred is Dictionary and cat is Dictionary
+		and pred["tipi"].size() == 23 and cat["tipi"].size() == 23)
+	# la lista dei campi usati non può mentire: ogni campo di USATI è letto in importa_vpx.gd e ogni campo letto lì è in USATI
+	var src := FileAccess.get_file_as_string("res://addons/pinball_editor_2d/editor/importa_vpx.gd")
+	var letti := {}
+	var re := RegEx.create_from_string('\\b(?:p|t|plunger)\\.get\\("([a-z_0-9]+)"')
+	for m in re.search_all(src):
+		letti[m.get_string(1)] = true
+	for m in RegEx.create_from_string('p\\["([a-z_0-9]+)"\\]').search_all(src):
+		letti[m.get_string(1)] = true
+	var dichiarati := {}
+	for lista in [CoperturaVPX.USATI, CoperturaVPX.SENZA_EFFETTO]:
+		for t in lista:
+			for k in lista[t]:
+				dichiarati[k] = true
+	var mancano_letti := dichiarati.keys().filter(func(k): return not letti.has(k))
+	var mancano_dich := letti.keys().filter(func(k): return not dichiarati.has(k) and k not in CoperturaVPX.NEUTRI and k != "$type")
+	_prova("v0.35 copertura: campi usati dichiarati = campi letti dal convertitore (%s | %s)" % [mancano_letti, mancano_dich],
+		mancano_letti.is_empty() and mancano_dich.is_empty())
+	# tavolo finto: un valore non predefinito usato, uno non usato, un tipo e un campo sconosciuti, un pezzo saltato
+	var letto := {"tavola": {"$type": "table", "left": 0, "right": 952, "top": 0, "bottom": 2162, "gravity": 2.5},
+		"pezzi": [
+			{"$type": "bumper", "nome": "B1", "center": {"x": 400, "y": 600}, "radius": 60.0, "force": 22.0, "material": "Rosso"},
+			{"$type": "kicker", "nome": "K1", "center": {"x": 400, "y": 900}, "hit_accuracy": 0.3},
+			{"$type": "primitive", "nome": "Mesh1", "size": {"x": 2, "y": 2, "z": 2}},
+			{"$type": "magnete_futuro", "nome": "M1"},
+			{"$type": "gate", "nome": "G1", "campo_nuovo": 1}]}
+	var r := CoperturaVPX.rapporto(letto, {"B1": true, "K1": true, "G1": true})
+	_prova("v0.35 copertura: valore cambiato e usato (raggio del bumper) non segnalato, forza del bumper segnalata",
+		r["ok"] and not r["non_usati"].has("bumper.radius") and r["non_usati"].get("bumper.force", 0) == 1)
+	_prova("v0.35 copertura: precisione del kicker e gravità del tavolo segnalate come non usate",
+		r["non_usati"].get("kicker.hit_accuracy", 0) == 1 and r["non_usati"].get("table.gravity", 0) == 1)
+	_prova("v0.35 copertura: materiale del bumper = solo grafica cotta", r["solo_grafica"].get("bumper.material", 0) == 1)
+	_prova("v0.35 copertura: tipo e campo sconosciuti dichiarati, mai ignorati", r["tipi_sconosciuti"].get("magnete_futuro", 0) == 1
+		and r["campi_sconosciuti"].get("gate.campo_nuovo", 0) == 1)
+	_prova("v0.35 copertura: pezzo non convertito con i suoi valori propri", r["pezzi_saltati"].get("primitive", 0) == 1
+		and r["campi_saltati"].get("primitive.size", 0) == 1)
+	_prova("v0.35 copertura: riassunto e testo leggibili", "TIPI SCONOSCIUTI" in CoperturaVPX.riassunto(r)
+		and "bumper.force" in CoperturaVPX.testo(r, "prova"))
+	var fp := ImportaVPX.fisica_pezzo({"overwrite_physics": false, "physics_material": "Gomma", "elasticity": 0.9},
+		{"Gomma": {"elasticity": 0.8, "elasticity_falloff": 0.3, "friction": -1.0, "scatter_angle": 5.0}})
+	var fq := ImportaVPX.fisica_pezzo({"overwrite_physics": true, "elasticity": 0.9, "friction": 0.2}, {})
+	var fv := ImportaVPX.fisica_pezzo({"overwrite_physics": false, "physics_material": ""}, {})
+	_prova("v0.35 fisica dei pezzi come VPX: materiale fisico, valori propri, materiale vuoto = 0 (%s | %s | %s)" % [fp, fq, fv],
+		absf(fp["elasticita"] - 0.8) < 1e-6 and fp["attrito"] == 0.0 and fp["dispersione_gradi"] == 5.0
+		and absf(fq["elasticita"] - 0.9) < 1e-6 and absf(fq["attrito"] - 0.2) < 1e-6 and fv["elasticita"] == 0.0)
+	var rs := CoperturaVPX.rapporto({"tavola": {}, "pezzi": [{"$type": "surface", "nome": "W", "elasticity": 0.9}]}, {"W": true})
+	_prova("v0.35 copertura: valore letto ma senza effetto nel motore segnalato a parte (no-op)",
+		rs["senza_effetto"].get("surface.elasticity", 0) == 1 and not rs["non_usati"].has("surface.elasticity"))
+	# v0.35: magneti dello script (cvpmMagnet), riconosciuti per qualsiasi tavolo
+	var mg_dir := ProjectSettings.globalize_path("user://prova_magneti_pack")
+	DirAccess.make_dir_recursive_absolute(mg_dir.path_join("parts"))
+	var mg_w := func(n: String, testo: String) -> void:
+		var fw := FileAccess.open(mg_dir.path_join(n), FileAccess.WRITE)
+		fw.store_string(testo)
+		fw.close()
+	mg_w.call("parts/MagA.json", JSON.stringify({"$type": "trigger", "center": {"x": 400, "y": 1000}, "radius": 65}))
+	mg_w.call("parts/MagB.json", JSON.stringify({"$type": "trigger", "center": {"x": 200, "y": 500}, "radius": 50}))
+	mg_w.call("parts/TimA.json", JSON.stringify({"$type": "timer", "timer_interval": 2000}))
+	mg_w.call("script.vbs", "Set mA = New cvpmMagnet : With mA\r\n\t.InitMagnet MagA, 5\r\nEnd With\r\nSet mB = New cvpmMagnet\r\nmB.InitMagnet MagB, 20\r\nmB.Solenoid = 3\r\nSub SensA_Hit()\r\n  mA.MagnetOn = 1 : TimA.Enabled = 1\r\nEnd Sub\r\nSub TimA_Timer()\r\n  TimA.Enabled = 0 : mA.MagnetOn = 0\r\nEnd Sub\r\n")
+	var mg_desc := {"vpx_pack": mg_dir, "sensori": [{"id": "sensa", "vpx": "SensA", "pos": Vector2.ZERO}], "muri": [], "decorazioni": []}
+	var mg_r := MeccanicheScriptVPX.applica(mg_desc)
+	var mg_a: Array = mg_desc.get("campi", []).filter(func(c): return c["id"] == "magnete_ma")
+	_prova("v0.35 magneti: magnete dello script → campo «attira» acceso dal sensore per il tempo del timer (%s)" % str(mg_a),
+		mg_r["magneti"] == 2 and mg_a.size() == 1 and mg_a[0]["tipo"] == "attira" and mg_a[0]["accendi_con"] == ["sensa"]
+		and absf(float(mg_a[0]["acceso_per"]) - 2.0) < 0.001 and float(mg_a[0]["forza_vpx"]) == 5.0
+		and absf(float(mg_a[0]["raggio"]) - 65.0 * ImportaVPX.MM) < 0.01 and not bool(mg_a[0]["presa_centro"]))
+	_prova("v0.35 magneti: magnete acceso dalla ROM (solenoide) dichiarato da fare, mai ignorato (%s)" % str(mg_r["magneti_da_fare"]),
+		(mg_r["magneti_da_fare"] as Array).size() == 1 and "solenoide" in str(mg_r["magneti_da_fare"][0])
+		and mg_desc["campi"].filter(func(c): return c["id"] == "magnete_mb")[0]["presa_centro"] == true)
+	_prova("v0.35 copertura: un pezzo tutto predefinito non dà valori propri",
+		CoperturaVPX.rapporto({"tavola": {}, "pezzi": [{"$type": "bumper", "nome": "B"}]}, {"B": true})["valori_propri"] == 0)
+
 func _clic(v: VistaTavolo, mm: Vector2, giu: bool, doppio := false) -> void:
 	var e := InputEventMouseButton.new()
 	e.button_index = MOUSE_BUTTON_LEFT
@@ -1241,11 +1579,11 @@ func _prove_compatibilita_incroci() -> void:
 		for cart in da.get_directories():
 			if FileAccess.file_exists(dir_p.path_join(cart).path_join("tavolo.tavolo")):
 				file.append(dir_p.path_join(cart).path_join("tavolo.tavolo"))
-	var da2 := DirAccess.open("res://tavoli/modelli")
+	var da2 := DirAccess.open("res://addons/pinball_editor_2d/tavoli/modelli")
 	if da2 != null:
 		for f in da2.get_files():
 			if f.ends_with(".tavolo"):
-				file.append("res://tavoli/modelli/" + f)
+				file.append("res://addons/pinball_editor_2d/tavoli/modelli/" + f)
 	var cambiati: Array = []
 	for f in file:
 		var d := FileTavolo.leggi(f)
@@ -1277,3 +1615,22 @@ func _prove_compatibilita_incroci() -> void:
 		if con:
 			print("   INCROCI_CACCIA ", var_to_str(p.desc.get("_incroci", []).map(func(v): return [v["chiave"], v["modo"], Vector2(v["pos"]).round()])))
 	_prova("incroci (test 14): tavoli di prova senza e con le regole pronti per la caccia agli incastri", FileAccess.file_exists("user://incroci_caccia_con.tavolo"))
+
+## 0.36 (29/11): scelta del motore della pallina. «vpx» solo per un tavolo con la cottura (editor2d.json); annullabile.
+func _prove_motore_fisico() -> void:
+	var p := ProgettoEditor.new()
+	p.esegui({"comando": "nuovo"})
+	var r := p.esegui({"comando": "imposta_tavolo", "campo": "motore_fisico", "valore": "vpx"})
+	_prova("0.36 motore: «vpx» rifiutato su un tavolo senza cottura", not r["ok"] and not p.desc.has("motore_fisico"))
+	var dir := OS.get_user_data_dir().path_join("prova_motore_vpx")
+	DirAccess.make_dir_recursive_absolute(dir)
+	var f := FileAccess.open(dir.path_join("editor2d.json"), FileAccess.WRITE)
+	f.store_string(JSON.stringify({"fisica": {}, "tavolo": {"bordi": [0, 0, 952, 2162]}, "urti_tutti": [], "elementi": []}))
+	f.close()
+	p.desc["vpx_cottura"] = dir
+	r = p.esegui({"comando": "imposta_tavolo", "campo": "motore_fisico", "valore": "vpx"})
+	_prova("0.36 motore: «vpx» scelto su un tavolo con la cottura", r["ok"] and str(p.desc.get("motore_fisico", "")) == "vpx" and TavoloVPX.scelto(p.desc))
+	p.esegui({"comando": "annulla"})
+	_prova("0.36 motore: la scelta si annulla", not p.desc.has("motore_fisico"))
+	DirAccess.remove_absolute(dir.path_join("editor2d.json"))
+	DirAccess.remove_absolute(dir)

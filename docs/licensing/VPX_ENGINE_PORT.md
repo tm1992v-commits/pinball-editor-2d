@@ -1,0 +1,136 @@
+# How the VPX physics engine was ported to Godot
+
+*Transparency note, written 2026-11-29. It describes what was actually done, step by step. Where something is a
+guess or was not checked, it says so.*
+
+## Who did what
+- **Project owner and maintainer (TheMelooh):** asked for the work ("the Godot engine must be the same engine as Visual Pinball X",
+  decision D-031, 2026-11-28), set the rules (GPL code only, same behaviour for every table, no fitted numbers), tests
+  the result in play.
+- **Claude (an AI assistant made by Anthropic), running in Claude Code** on the owner's computer, under the owner's
+  direction: read the VPX source, wrote the GDScript translation, wrote the test bench, ran the comparisons and
+  wrote this document.
+- Nobody from the Visual Pinball X team took part in or reviewed this work. Mentioning VPX here does not mean they
+  endorse it.
+
+## What was taken from VPX, and under which licence
+Source: Visual Pinball X 10.9.0, `github.com/vpinball/vpinball`, commit `5779a6f2` (2026-11-23).
+
+VPX is **not** entirely GPL. Its `LICENSE` says a file is GPLv3+ only when its first line is `// license:GPLv3+`;
+files without that line stay under an older MAME-like licence that forbids commercial use. So we did this:
+1. **Only files whose first line is `// license:GPLv3+` were translated.** We checked every file listed below.
+2. Each translated file is a **faithful translation** from C++ to GDScript: same formulas, same constants, same order
+   of operations. It is **a derivative work of VPX** under GPL-3.0-or-later, not an independent rewrite, and it is
+   credited as such (notice at the top of each file, `CREDITS.md`, `SOURCE_PROVENANCE.md`, the credits page of
+   every exported game).
+3. Files without the GPL line were **not translated**. One case to declare: while porting the plunger, we read four
+   declarations in `src/input/PlungerHandler.h` (a file without the GPL line) to learn the default values used when
+   no analogue plunger is connected (rest position, no pull-back-and-retract). No code was taken from it: our plunger
+   uses the rest position, as `src/input/PlungerHandler.cpp` (GPL) does.
+
+| Our file (`addons/pinball_editor_2d/motore_vpx/`) | Translated from (all `// license:GPLv3+`) | What it does |
+|---|---|---|
+| `urti_vpx.gd` | `src/physics/collide.cpp`, `collide.h`, `collideex.cpp`, `physconst.h` | static hit objects: line segments, circles, vertical lines, 3D lines (ramp wires), points, triangles, polygons, planes, triggers, bumpers, slingshots |
+| `palla_vpx.gd` | `src/physics/hitball.cpp`, `hitball.h` | the ball: wall collision, friction, spin, ball-to-ball |
+| `paletta_vpx.gd` | `src/physics/hitflipper.cpp`, `hitflipper.h` | flippers: coil, end-of-stroke bounce, face/tip/base hits, contact |
+| `pezzi_vpx.gd` | `src/physics/collideex.cpp`/`.h` (HitSpinner, HitGate, SwingLamina), `src/physics/hitplunger.cpp`/`.h`, `PhysicSetup` in `src/parts/gate.cpp`, `spinner.cpp`, `plunger.cpp` | spinners, gates (one-way wall, open/close from the script), plunger |
+| `buca_vpx.gd` | `src/parts/kicker.cpp` (PhysicSetup, KickerHitCircle, KickXYZ, CreateSizedBallWithMass, DestroyBall) | kickers: capture, bevel slide (non-legacy), fall through, kick out, ball created in a kicker |
+| `mesh_buca_vpx.gd` | `src/meshes/kickerHitMesh.h` | data only: positions and normals of the 216 vertices of the kicker hit mesh |
+| `bersagli_vpx.gd` | `src/parts/hittarget.cpp` (UpdateAnimation, put_IsDropped, SetupHitObject), `DoHitTest` in `src/physics/collide.cpp`, target branch of `Collide` in `collideex.cpp` | hit targets and drop targets: drop, raise delay, dropped targets skipped by the hit test. VPX animates per frame; we step it every 1 ms (same speed): the drop ends within one frame of VPX |
+| `fisica_vpx.gd` | `src/physics/PhysicsEngine.cpp` | fixed 1 ms step, earliest-hit loop, contacts, ball spin hack |
+
+**Where the GPL status comes from, and its one limit.** All 17 source files used (the ones above, their headers, and
+`src/meshes/gateWireMesh.h` for the gate sizes) carry `// license:GPLv3+` on line 1 at commit `5779a6f2`; we checked
+each one. Their Git history shows that most of this code dates back to the Visual Pinball 8/9 import of 2010-02-24,
+which was under the older MAME-like licence. The VPX team later relicensed it: their `LICENSE` says the files were
+made GPLv3+ "by contacting the original authors, or otherwise code re-writes". We rely on that public statement, as
+anyone using VPX code does; we cannot verify the individual permissions ourselves. If any of these files were ever
+found to have been relicensed without permission, we would remove our translation of it.
+
+**Changes from the original** (deliberate, listed so nobody has to guess):
+- Language and names: GDScript, with Italian names for some variables and comments.
+- Spatial search: a uniform grid instead of VPX's quadtree. It returns the objects near the ball, so hit results are
+  the same; only the test order differs. Where VPX picks a random order, our order is also random, with a different
+  random generator.
+- A safety stop after 1000 iterations of the collision loop in one step (VPX limits time per frame instead).
+- Input: the data comes from our bake file (`editor2d.json`), not from a `.vpx` file.
+
+**Our own code** (not taken from VPX):
+- `carica_vpx.gd`: builds the engine from our bake format.
+- `script_vpx.gd`: recognises a few physics rules written in a table's script and redoes them in our code, for every
+  table: the ball speed limiter, parts made solid or not by `Sub X_Hit / X_UnHit` (`Collidable`, gate `Open`).
+  Table scripts are not GPL, so we look at what they do; we do not copy them.
+- Magnets: the VPX script library that implements them (`core.vbs`) has no licence, so our magnet is our own law,
+  tuned by measuring the original table.
+
+## The game on the VPX engine (2026-11-29)
+`motore/tavolo_vpx.gd` (our code) runs the game (rules, lights, scores, drawing, controls) on the rewritten engine for
+tables imported from a VPX bake: the balls are moved by the VPX engine, flippers and plunger are the VPX ones, engine
+events become game events with the editor part names, kickers kick with the numbers written in the table script
+(`Name.Kick angle, force`, read as text). Switch: "VPX physics" in the table panel (`motore_fisico = "vpx"`). Default
+stays the editor engine. 5-minute automatic game on the study table: 0 safety interventions. Speed on a PC (window,
+automatic game, 20 s): editor engine 261 FPS average, worst 1% 132 FPS; VPX engine in GDScript 92 FPS average,
+worst 1% 7 FPS (172 frames over 20 ms). Cause found: two hit targets of the study table are detailed 3D meshes
+(440-800 hit shapes each, all tested by VPX too); near them one physics ms costs ~10 ms in GDScript. Removing or
+simplifying those shapes would change the physics, so it is not done. Not tried on a phone yet.
+
+## The native (C++) part: same physics, faster (2026-11-29)
+`motore_cpp/src/statici_vpx.cpp` (GDExtension class `StaticiVPX`, GPLv3+) contains the hit tests of the static shapes
+(line segments, circles, vertical lines, 3D lines of the wire ramps, points, triangles, solid polygons), translated
+line by line from the same VPX files as `urti_vpx.gd` and kept equal to it: scalars are doubles and Godot vectors are
+32-bit floats, as in GDScript. Everything else (ball, flippers, spinners, gates, plunger, kickers, targets, triggers,
+rules) stays in GDScript. If the library for a platform is missing, or `MOTORE_VPX_SOLO_GDSCRIPT=1` is set, the engine
+runs fully in GDScript: same physics, slower.
+Bench, C++ against GDScript on the same 50 VPX shots: identical numbers on 48 shots; on 2 plunger shots 0.1-0.3 mm,
+because the native shapes are tested before the GDScript ones and VPX resolves same-time hits by test order. Computing
+time per game millisecond on the hardest shots: 2.41 -> 0.28 ms (ramps), 1.26 -> 0.20 ms (kickers). Game on a PC,
+20 s automatic play in a window: 87 -> 175 FPS average, worst 1% 8 -> 41-46 FPS; no physics frame over 20 ms.
+Built today for Linux x86_64 (others: see `motore_cpp/SConstruct`).
+
+## How we checked that it behaves like VPX
+1. **VPX as a black box.** Our local VPX fork (to be published with its source) has a measurement mode
+   (`VPX_MISURA2D`, our own GPL code in `src/renderer/Export2D.cpp`): the real table plays scripted test shots and writes **numbers only** (ball position
+   and speed every 1-5 ms, flipper/spinner/gate angle, plunger position). Our script `misura_2d.py` (not yet
+   published) prepares the shots automatically for any table: flipper lift, rolling ball, ball sent at each bumper and
+   slingshot, flipper shots, ramp entries, shots through every spinner and gate on both sides at two speeds, plunger
+   pulled for 150/400/1200 ms.
+2. **Same shots in our engine.** `tools/banco_vpx.tscn` replays every shot from the same start state and prints the
+   distance between the VPX ball and ours, point by point. No number was tuned to make the results match.
+3. **Results on the pilot table** (a third-party table used only for local tests, never distributed), 2026-11-28/29:
+
+| Part | Result against VPX |
+|---|---|
+| Flipper angle over time (4 flippers) | identical (0.00°) |
+| Ball rolling, two ramps | 0.0 mm |
+| Flipper shots | 0.0 / 0.5 / 6 mm average |
+| Other ramps | up to 4.5 mm |
+| Bumpers, slingshots | 1-13 mm: VPX adds random scatter on these hits, so two runs of VPX differ too |
+| Average over the 15 original shots | 5.5 mm |
+| Spinner angle (10 shots) | identical (0.0-0.1°, same number of turns); ball 0.0-0.1 mm until it reaches bumpers |
+| Gate | ball 0.1 mm; the angle differs in one shot after a same-time tie between the gate and its one-way wall, where VPX picks the test order at random |
+| Kickers (8 shots: ball created in each kicker and kicked with the numbers of the table script) | 0.3 mm average (0.0-1.0 mm per shot) |
+| Targets (14 shots at 7 targets, two speeds) | the 3 drop targets that fall in VPX fall here too, 2-10 ms apart (VPX animates per frame); none falls at low speed in either. Ball 0.0-10 mm in 13 shots. One shot crosses the table's turntable, which VPX spins from the table script (`core.vbs`, not GPL, never used): there the ball differs (66 mm) |
+| Plunger (3 shots) | tip position identical (0.00-0.06 VPU); full launch to the top of the table 0.1 mm average |
+
+4. The editor test suites stayed green after each step (licence guard, editor, engine, physics, mission blocks,
+   release). The licence guard (`tests/test_licenze.tscn`) fails if any source file names an outside project without
+   a row in `SOURCE_PROVENANCE.md`.
+
+Known limits: speed was measured on a PC only (0.04-0.85 ms of computation per simulated ms), not yet on a phone;
+kickers and drop targets are not ported yet; the engine is not yet used in exported games.
+
+## The licence audit behind this
+Before translating, a full licence audit of the VPX repository was made (2026-11-27, redone 2026-11-29):
+- All 4,132 files scanned by a script (first line, SPDX tags, licence words, copyright lines, "based on / derived
+  from" comments), with a manual check of every flagged case. Result: 906 files with the GPL line, 410 code files
+  without it, 889 binary assets without a readable licence, 305 third-party files.
+- The Git history (11,594 commits) was used to date the 410 files without the GPL line: 88 are certainly under the
+  old licence (written before October 2020, or split or generated from such files). Most of the others were written
+  later and are *probably* GPL under the VPX contribution rule, but the VPX team has not confirmed it. **We therefore
+  treat every file without the GPL line as not usable** and never translate it.
+- The licences of 13 libraries VPX downloads at build time were read in their own source at the pinned commits.
+- Limits: this is a technical check, not legal advice. A few items remain open (the original C# FlexDMD, the ReactOS
+  part of libwinevbs, some code snippets of unclear origin inside GPL files). None of them is used by our engine.
+
+The detailed audit (file-by-file inventory, provenance of each file, method and commands to redo it) is kept by the
+project owner and is available on request.

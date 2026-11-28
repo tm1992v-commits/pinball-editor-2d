@@ -1,0 +1,36 @@
+# Next session – handover
+
+*Updated at the end of every session. Operational handover only; decisions are in `PROJECT_DECISIONS.md`, the
+feature inventory in `PROJECT_STATE.md`, history in `SESSION_LOG.md`.*
+
+## 1. Current situation (2026-11-29, version 0.36.0)
+Pinball Editor 2D is now a **Godot editor plugin** (`addons/pinball_editor_2d/`). The VPX physics rewritten in
+GDScript (`motore_vpx/`) covers ball, static hit objects, flippers, plunger, spinners, gates, kickers, hit and drop
+targets, triggers, bumpers and slingshots; a native C++ part (`motore_cpp/`, GDExtension `StaticiVPX`) runs the
+static hit tests faster with the same results. The game can run on the VPX engine (`motore/tavolo_vpx.gd`, switch
+"VPX physics" in the table panel).
+
+## 2. Last completed
+- Kickers and hit/drop targets rewritten from VPX (`buca_vpx.gd`, `bersagli_vpx.gd`), checked against VPX shots.
+- Game on the VPX engine, with kicker kicks read from the table script text.
+- Native part: Linux x86_64, Windows x86_64 and Android arm64 libraries; bench equal to GDScript on 48/50 shots.
+- Plugin: main-screen tab, Tools menu, autoloads, `@tool` scripts, install test `tools/prova_plugin.sh`.
+
+## 3. Next actions, in order
+1. **Lights**: rebuild the light engine in Godot from the VPX light parameters (state, blink pattern, fading,
+   intensity, colour), compared side by side with VPX; light groups instead of one image per light.
+2. **Table-script devices** (magnets, turntables, saucers, ball stacks): our own code, measured against VPX. The VPX
+   script library `core.vbs` is not GPL: never open or copy it (clean-room rule, `docs/licensing/`).
+3. **Speed on real devices**: phone (60 FPS target) and Raspberry Pi 4 1 GB; build the native library on a Pi.
+4. **One-click VPX import** into the plugin (VPX writes the bake, the plugin imports it).
+5. **Ultra-realistic 2D pieces** (see `PROJECT_ROADMAP.md`): pre-rendered ramps, wire ramps, bumpers, targets.
+
+## 4. How to verify before and after a change
+All suites in `docs/testing/TEST_MATRIX.md`, plus `tools/prova_plugin.sh` (plugin in a new project). For physics:
+the VPX bench (`tools/banco_vpx.tscn`) needs a bake and shots recorded in VPX of a table you are allowed to use;
+compare GDScript and native (`MOTORE_VPX_SOLO_GDSCRIPT=1`).
+
+## 5. Rules that must not be broken
+- Every new engine part updates `docs/licensing/VPX_ENGINE_PORT.md` (VPX files used, real bench numbers).
+- Only VPX files with `// license:GPLv3+` are translated. No third-party tables or assets in the repository.
+- Physics is never tuned by guess: measure against VPX.
