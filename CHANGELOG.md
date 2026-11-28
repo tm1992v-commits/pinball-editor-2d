@@ -2,6 +2,11 @@
 
 All notable changes to the official Pinball Editor 2D. Versions follow `MAJOR.MINOR.PATCH`.
 
+## 0.36.1 – 2026-11-29
+- Ready-to-use editor packages (Windows, Linux) start the plugin's editor scene (`res://addons/pinball_editor_2d/editor/editor.tscn`).
+- Release workflow: attaches the packages also when the release page already exists.
+- CI: workflow file fixed (a step name with a colon).
+
 ## 0.36.0 – 2026-11-29 – Godot plugin
 - **Godot editor plugin**: the project is now an addon, `addons/pinball_editor_2d/`. Enable it in Project Settings →
   Plugins: a "Pinball" main-screen tab with the whole table editor, Project → Tools menu items, autoloads added and

@@ -26,4 +26,4 @@ jobs:
       - name: Create the release
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "$GITHUB_REF_NAME" dist/*.zip --title "Pinball Editor 2D $GITHUB_REF_NAME" --notes "See CHANGELOG.md."
+        run: gh release create "$GITHUB_REF_NAME" dist/*.zip --title "Pinball Editor 2D $GITHUB_REF_NAME" --notes "See CHANGELOG.md." || gh release upload "$GITHUB_REF_NAME" dist/*.zip --clobber
