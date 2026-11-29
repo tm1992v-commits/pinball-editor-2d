@@ -18,7 +18,10 @@ func _ready() -> void:
 		print("ERRORE ", r.get("errore", ""))
 		get_tree().quit(1)
 		return
-	print("PARTE C++: %s (%d forme fisse in C++)" % ["sì" if f.nativo != null else "no, solo GDScript", f._nat_urti.size()])
+	if f.mondo != null:
+		print("MOTORE C++ COMPLETO (MotoreVPX, classi originali di VPX): sì, %d forme fisse" % f.mondo.quanti())
+	else:
+		print("MOTORE C++ COMPLETO: no (%s) | PARTE C++ dei soli test d'urto: %s (%d forme)" % [f.perche_gdscript, "sì" if f.nativo != null else "no", f._nat_urti.size()])
 	print("MOTORE VPX: %d oggetti d'urto, saltati %s, profilo %s, caricato in %d ms" % [r["oggetti"], r["saltati"], "10.9" if f.profilo == 1 else "10.8", Time.get_ticks_msec() - t0])
 	var sv := ScriptVPX.analizza(_arg("pack"))
 	f.limiti_velocita = sv["limiti_velocita"]
@@ -110,6 +113,8 @@ func _ready() -> void:
 		var stacco1 := -1   # 29/11: primo ms in cui la nostra pallina è a più di 1 / 5 VPU da quella di VPX
 		var stacco5 := -1
 		var ultimo: Array = c0
+		if OS.has_environment("TRACCIA_URTI"):
+			print("INIZIO TIRO ms ", f.tempo_ms)
 		for c in cam:
 			var cms := int(c[0])
 			if cms > fine_ms or (c as Array).size() < 4:

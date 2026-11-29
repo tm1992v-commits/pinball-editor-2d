@@ -49,6 +49,9 @@ class Bersaglio:
 
 	## IsDropped dallo script (abbatti o rialza)
 	func imposta_giu(v: bool) -> void:
+		if fisica != null and fisica.mondo != null:
+			fisica.bersaglio_mondo(self, v)
+			return
 		if is_dropped == v:
 			return
 		is_dropped = v

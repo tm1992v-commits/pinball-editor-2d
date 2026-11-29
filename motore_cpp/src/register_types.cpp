@@ -6,6 +6,7 @@
 #include <godot_cpp/godot.hpp>
 
 #include "statici_vpx.h"
+#include "motore_vpx.h"
 
 using namespace godot;
 
@@ -13,6 +14,7 @@ static void inizializza(ModuleInitializationLevel p_level) {
 	if (p_level != MODULE_INITIALIZATION_LEVEL_SCENE)
 		return;
 	GDREGISTER_CLASS(StaticiVPX);
+	GDREGISTER_CLASS(MotoreVPX);
 }
 
 static void chiudi(ModuleInitializationLevel p_level) {

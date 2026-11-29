@@ -48,6 +48,7 @@ var _timbro: PackedInt32Array
 var _giro := 0
 var _prossimo_id := 1
 var conta_test := 0
+var _traccia_urti := OS.has_environment("TRACCIA_URTI")   # prove: stampa ogni urto (nome del pezzo, normale)
 var conta_giri := 0                     # statistica: giri del ciclo degli urti
 ## Parte C++ (GDExtension «StaticiVPX», motore_cpp/): fa i test d'urto delle forme fisse con lo stesso codice,
 ## più veloce. Se la libreria non c'è (o MOTORE_VPX_SOLO_GDSCRIPT=1) tutto resta in GDScript: stessa fisica.
@@ -58,7 +59,22 @@ var regole_pezzi := {}                  # "hit:sensore" → regole dello script 
 var _per_parte := {}                    # nome del pezzo (minuscolo) → oggetti d'urto statici
 var limiti_velocita: Array = []         # regole dello script del tavolo (ScriptVPX): {"max", "ogni_ms"}
 var _bb := PackedFloat32Array()         # riquadri degli oggetti, 6 numeri ciascuno (più veloce da controllare)
-var _nc := U.Coll.new()                 # evento di prova riusato (VPX ne crea uno nuovo: stesso risultato)                     # statistica: quanti test d'urto
+var _nc := U.Coll.new()                 # evento di prova riusato (VPX ne crea uno nuovo: stesso risultato)
+## MOTORE C++ COMPLETO (29/11, piano «MONDO C++»): classe «MotoreVPX» (motore_cpp/src/motore_vpx.cpp) = tutto il ciclo
+## da 1 ms con le classi ORIGINALI di VPX (pallina, palette, urti, kd-tree). Si usa SOLO se TUTTI i pezzi del tavolo
+## sono in C++ (mai metà e metà); altrimenti tutto resta qui in GDScript. MOTORE_VPX_MONDO=0 lo spegne.
+## Le palline e le palette di GDScript restano come «specchi»: il gioco legge e scrive quelle, il mondo si allinea.
+var mondo = null
+var perche_gdscript := ""               # primo pezzo non ancora in C++ (vuoto = mondo C++ in uso)
+var _parti_mondo := {}                  # "nome|genere" → id della parte nel mondo
+var _info_parte: Array = []             # id → [nome, genere]
+var _parti_per_nome := {}               # nome (minuscolo) → [id]
+var _id_mondo := {}                     # PallaVPX → id nel mondo
+var _palla_mondo := {}                  # id nel mondo → PallaVPX
+var _letto := {}                        # PallaVPX → [pos, vel, angmom, presa] letti dal mondo (per vedere cosa cambia il gioco)
+var _letto_pal: Array = []              # palette: [angolo, velocità, momento] letti
+var _limiti_inviati := false
+static var solo_gdscript := false        # prove: costruisce il prossimo motore senza mondo C++ (confronto)
 
 func _init(seme := 0) -> void:
 	_rng.seed = seme
@@ -94,6 +110,9 @@ func imposta_regole_pezzi(lista: Array) -> void:
 
 ## Script: PEZZO.Collidable = v (tutti gli oggetti d'urto del pezzo, anche quelli mobili)
 func solido(nome: String, v: bool) -> void:
+	if mondo != null:
+		for pid in _parti_per_nome.get(nome.to_lower(), []):
+			mondo.solido(pid, v)
 	for u in _per_parte.get(nome.to_lower(), []):
 		u.enabled = v
 		sincronizza(u)
@@ -200,6 +219,8 @@ func paletta(nome: String):
 
 ## Prepara la griglia: va chiamata dopo aver aggiunto gli oggetti statici
 func prepara() -> void:
+	if _prepara_mondo():
+		return
 	_prepara_nativo()
 	var lo := Vector2(INF, INF)
 	var hi := Vector2(-INF, -INF)
@@ -265,6 +286,9 @@ func togli_pallina(b) -> void:
 # ------------------------------------------------------------------------------------------------- passo
 ## Avanza di n millisecondi (passi fissi di VPX)
 func avanza_ms(n := 1) -> void:
+	if mondo != null:
+		_avanza_mondo(n)
+		return
 	for _i in n:
 		# timer del tavolo: in VPX scattano all'inizio del passo, prima di velocità e urti (FireTimers)
 		for lv in limiti_velocita:
@@ -305,6 +329,8 @@ func _do_hit_test(b, u, c: U.Coll) -> void:
 	nc.hit_org_normalvelocity = 0.0
 	nc.hitvel = Vector2.ZERO
 	var t: float = u.hit_test(b, c.hittime, nc)
+	if _traccia_urti and t >= 0.0 and t <= c.hittime and tempo_ms == int(OS.get_environment("TRACCIA_URTI")):
+		print("    candidato t %.6f %s n %s contatto %s" % [t, str(u.get("parte")), nc.hitnormal, nc.is_contact])
 	if t >= 0.0 and t <= c.hittime:
 		nc.palla = b
 		nc.obj = u
@@ -435,6 +461,8 @@ func simula_ciclo(dtime: float) -> void:
 			var b = palline[i]
 			if b.coll.obj and b.coll.hittime <= hittime:
 				var o = b.coll.obj
+				if _traccia_urti:
+					print("  URTO ms %d t %.4f %s %s n %s d %.4f vel prima %s" % [tempo_ms, b.coll.hittime, o.get_script().get_global_name() if o.get_script() else "", str(o.get("parte")) if o.get("parte") != null else "", b.coll.hitnormal, b.coll.hitdistance, b.vel])
 				o.collide(b.coll)
 				b.coll.obj = null
 				if i >= palline.size() or palline[i] != b:
@@ -480,3 +508,397 @@ func _spin_hack() -> void:
 		var th: float = (b.angmom.x * b.angmom.x + b.angmom.y * b.angmom.y) / maxf(mag, mag2)
 		if not U.non_valido(th) and th > 666.0:
 			b.angmom *= clampf(1.0 - (th - 666.0) / 10000.0, 0.23, 1.0)
+
+# ------------------------------------------------------------------------------------------------- mondo C++
+const G_GENERICO := 0
+const G_BUMPER := 1
+const G_SENSORE := 2
+const G_BERSAGLIO := 3
+const G_PALETTA := 4
+const G_MURO := 7
+const G_SPINNER := 5
+const G_CANCELLO := 6
+const G_MOLLA := 8
+const G_BUCA := 9
+var _buche_mondo := {}                  # BucaVPX → id nel mondo
+var _bersagli_mondo: Array = []         # [Bersaglio, id nel mondo]
+var _letto_bz := {}
+var _id_statico := {}                   # forma fissa GDScript → id nel mondo (muro del senso unico dei cancelletti)
+var _mobili_mondo: Array = []           # [pezzo GDScript, id nel mondo] di spinner, cancelletti, molle
+var _letto_mob := {}                    # pezzo → stato letto dal mondo
+
+## Perché il tavolo non può andare tutto in C++ ("" = può). Codice nostro.
+func _mondo_impossibile() -> String:
+	if solo_gdscript or OS.has_environment("MOTORE_VPX_SOLO_GDSCRIPT") or OS.get_environment("MOTORE_VPX_MONDO") == "0":
+		return "spento (variabile d'ambiente)"
+	if not ClassDB.class_exists("MotoreVPX"):
+		return "libreria C++ assente"
+	for m in mobili:
+		if not (m is PalettaVPX or m is PezziVPX.SpinnerVPX or m is PezziVPX.CancelloVPX or m is PezziVPX.MollaVPX):
+			return "pezzo mobile " + str(m.get_script().get_global_name())
+	for u in urti:
+		if u.tipo_obj == U.Tipo.KICKER and not u is BucaVPX:
+			return "forma di una buca non rotonda"
+		if _forma_mondo(u) < 0:
+			return "forma " + str(u.get_script().get_global_name() if u.get_script() else "?")
+	return ""
+
+static func _forma_mondo(u) -> int:
+	if u is BucaVPX: return 14
+	if u is U.TriggerLineSeg: return 10
+	if u is U.TriggerHitCircle: return 11
+	if u is U.LineSegSlingshot: return 12
+	if u is U.BumperHitCircle: return 13
+	if u is U.Hit3DPoly and u.tipo_obj == U.Tipo.TRIGGER: return 6   # sensore a poligono (Hit3DPoly di VPX con eTrigger)
+	return forma_nativa(u)
+
+static func _mat(u) -> PackedFloat32Array:
+	return PackedFloat32Array([u.elasticity, u.elasticity_falloff, u.friction, u.scatter, u.threshold,
+		1.0 if u.fe else 0.0, 1.0 if u.enabled else 0.0])
+
+func _parte_mondo(nome: String, genere: int) -> int:
+	if nome == "":
+		return -1
+	var k := nome.to_lower() + "|" + str(genere)
+	if _parti_mondo.has(k):
+		return _parti_mondo[k]
+	var pid: int = mondo.parte(genere)
+	_parti_mondo[k] = pid
+	_info_parte.append([nome, genere])
+	if not _parti_per_nome.has(nome.to_lower()):
+		_parti_per_nome[nome.to_lower()] = []
+	_parti_per_nome[nome.to_lower()].append(pid)
+	return pid
+
+func _prepara_mondo() -> bool:
+	mondo = null
+	perche_gdscript = _mondo_impossibile()
+	if perche_gdscript != "":
+		return false
+	mondo = ClassDB.instantiate("MotoreVPX")
+	mondo.inizia(profilo == U.Profilo.V10_9)
+	mondo.imposta_tavolo(gravita, difficolta, hard_scatter, piano_implicito)
+	mondo.piano(piano.normal, piano.d, _mat(piano))
+	mondo.vetro(vetro.normal, vetro.d, _mat(vetro))
+	_id_statico = {}
+	for u in urti:
+		var m := _mat(u)
+		var sid := -1
+		var gp := G_BERSAGLIO if u.tipo_obj == U.Tipo.HIT_TARGET else (G_SENSORE if u.tipo_obj == U.Tipo.TRIGGER else G_GENERICO)
+		match _forma_mondo(u):
+			0: sid = mondo.linea(_parte_mondo(u.parte, gp), u.tipo_obj, u.v1, u.v2, u.bb_min.z, u.bb_max.z, u.ball_radius_end_tolerance, m)
+			1: sid = mondo.cerchio(_parte_mondo(u.parte, gp), u.tipo_obj, u.center, u.radius, u.bb_min.z, u.bb_max.z, m)
+			2: sid = mondo.linea_z(_parte_mondo(u.parte, gp), u.tipo_obj, u.xy, u.zlow, u.zhigh, m)
+			3: sid = mondo.linea_3d(_parte_mondo(u.parte, gp), u.tipo_obj, u.a3, u.b3, m)
+			4: sid = mondo.punto(_parte_mondo(u.parte, gp), u.tipo_obj, u.p, m)
+			5: sid = mondo.triangolo(_parte_mondo(u.parte, gp), u.tipo_obj, u.v[0], u.v[1], u.v[2], u.normal, m)
+			6: sid = mondo.poligono(_parte_mondo(u.parte, gp), u.tipo_obj, u.pts, u.normal, m)
+			10: sid = mondo.sensore_linea(_parte_mondo(u.parte, G_SENSORE), u.v1, u.v2, u.bb_min.z, u.bb_max.z, m)
+			11: sid = mondo.sensore_cerchio(_parte_mondo(u.parte, G_SENSORE), u.center, u.radius, u.bb_min.z, u.bb_max.z, m)
+			12:
+				var pf := _parte_mondo(u.parte if u.parte != "" else "#fionda", G_MURO)
+				mondo.dati_fionda(pf, u.soglia_fionda)
+				sid = mondo.fionda(pf, u.v1, u.v2, u.bb_min.z, u.bb_max.z, u.forza, m)
+			13:
+				var pb := _parte_mondo(u.parte if u.parte != "" else "#bumper", G_BUMPER)
+				mondo.dati_bumper(pb, u.forza, u.soglia, u.con_evento)
+				sid = mondo.bumper(pb, u.center, u.radius, u.bb_min.z, u.bb_max.z, m)
+			14:
+				var pk := _parte_mondo(u.parte if u.parte != "" else "#buca", G_BUCA)
+				var kid: int = mondo.buca(pk, PackedFloat32Array([u.center.x, u.center.y, u.radius, u.bb_min.z, u.bb_max.z,
+					u.hit_accuracy, u.scatter_gradi, 1.0 if u.fall_through else 0.0, 1.0 if u.legacy else 0.0,
+					1.0 if u.enabled else 0.0]), m)
+				if kid >= 0:
+					_buche_mondo[u] = kid
+		if sid >= 0:
+			_id_statico[u] = sid
+	# bersagli: stato del pezzo (le forme sono già nel mondo, con la parte «bersaglio»)
+	_bersagli_mondo = []
+	_letto_bz = {}
+	for bz in bersagli.values():
+		var bid: int = mondo.bersaglio(_parte_mondo(bz.parte, G_BERSAGLIO), PackedFloat32Array([bz.tipo,
+			1.0 if bz.visibile else 0.0, 1.0 if bz.is_dropped else 0.0, bz.drop_speed, bz.raise_delay, 1.0 if bz.con_eventi else 0.0]))
+		if bid >= 0:
+			_bersagli_mondo.append([bz, bid])
+			_leggi_bersaglio(bz, bid)
+	# pezzi mobili nell'ordine del tavolo (m_vmover di VPX)
+	_letto_pal = []
+	_mobili_mondo = []
+	_letto_mob = {}
+	for mv in mobili:
+		if mv is PalettaVPX:
+			var pv: PalettaVPX = mv
+			var pp := _parte_mondo(pv.parte if pv.parte != "" else "#paletta", G_PALETTA)
+			mondo.paletta(pp, PackedFloat32Array([pv.base.center.x, pv.base.center.y, pv.base.radius, pv.end_radius,
+				pv.flipper_radius, pv.angle_start, pv.angle_end, pv.mass, pv.strength, pv.return_ratio, pv.ramp_up,
+				pv.torque_damping, pv.torque_damping_angle, pv.elasticity, pv.elasticity_falloff, pv.friction,
+				rad_to_deg(pv.scatter), pv.base.bb_min.z, pv.base.bb_max.z]), pv.enabled)
+			_letto_pal.append([pv.angle_cur, pv.angle_speed, pv.angular_momentum])
+			continue
+		var d: Dictionary = mv.dati
+		var id := -1
+		if mv is PezziVPX.SpinnerVPX:
+			id = mondo.spinner(_parte_mondo(mv.parte if mv.parte != "" else "#spinner", G_SPINNER), PackedFloat32Array([
+				float(d.get("X", 0.0)), float(d.get("Y", 0.0)), float(d.get("Length", 80.0)), float(d.get("Height", 60.0)),
+				float(d.get("Rotation", 0.0)), float(d.get("AngleMin", 0.0)), float(d.get("AngleMax", 0.0)),
+				float(d.get("Damping", 0.9879)), float(d.get("Elasticity", 0.3)), mv.base_z, 1.0]), _mat(mv))
+		elif mv is PezziVPX.CancelloVPX:
+			id = mondo.cancello(_parte_mondo(mv.parte if mv.parte != "" else "#cancello", G_CANCELLO), PackedFloat32Array([
+				float(d.get("X", 0.0)), float(d.get("Y", 0.0)), float(d.get("Length", 100.0)), float(d.get("Height", 50.0)),
+				float(d.get("Rotation", 0.0)), deg_to_rad(float(d.get("CloseAngle", 0.0))), deg_to_rad(float(d.get("OpenAngle", 90.0))),
+				float(d.get("Damping", 0.985)), float(d.get("GravityFactor", 1.0)), mv.base_z,
+				1.0 if bool(d.get("TwoWay", false)) else 0.0, 1.0 if mv.collidable else 0.0,
+				float(int(d.get("DrawStyle", d.get("GateType", 1))))]), _id_statico.get(mv.blockseg, -1), _mat(mv))
+		elif mv is PezziVPX.MollaVPX:
+			var vx := float(d.get("X", 0.0))
+			var vy := float(d.get("Y", 0.0))
+			var w := float(d.get("Width", 25.0))
+			var bx: Array = mv.box_urto
+			id = mondo.molla(_parte_mondo(mv.parte if mv.parte != "" else "#molla", G_MOLLA), PackedFloat32Array([
+				vx - w, float(bx[4]) - 0.1, vx + w, float(bx[2]), vy - float(d.get("Stroke", 80.0)), vy,
+				float(d.get("ScatterVelocity", 0.0)), float(d.get("ParkPosition", 0.1667)), float(d.get("FireSpeed", 80.0)),
+				float(d.get("MechStrength", 85.0)), float(d.get("MomentumXfer", 1.0)),
+				1.0 if bool(d.get("AutoPlunger", false)) else 0.0, 1.0 if bool(d.get("MechPlunger", false)) else 0.0,
+				float(d.get("PullSpeed", 0.5))]), _mat(mv))
+		if id < 0:
+			push_warning("FisicaVPX: pezzo mobile non creato nel motore C++: " + str(mv.parte))
+			continue
+		_mobili_mondo.append([mv, id])
+		_leggi_mobile(mv, id)
+	mondo.prepara()
+	mondo.imposta_eventi(_evento_mondo)
+	# le forme fisse ora sono nel mondo: nessuna prova in GDScript né in StaticiVPX
+	_per_parte = {}
+	for u in urti:
+		if u.parte != "":
+			var kp: String = u.parte.to_lower()
+			if not _per_parte.has(kp):
+				_per_parte[kp] = []
+			_per_parte[kp].append(u)
+	return true
+
+## evento dal codice VPX (dentro il passo, come in VPX): diventa l'evento del gioco con il nome del pezzo
+func _evento_mondo(pid: int, dispid: int, palla_id: int, _valore: float) -> void:
+	var b = _palla_mondo.get(palla_id)
+	if b != null:
+		_leggi_palla(b, palla_id)
+	if dispid == 100:
+		evento("palline", "", b)
+		return
+	if pid < 0 or pid >= _info_parte.size():
+		return
+	var nome: String = _info_parte[pid][0]
+	var genere: int = _info_parte[pid][1]
+	if nome.begins_with("#"):
+		nome = ""
+	match dispid:
+		3:  # LimitEvents_EOS (spinner, cancelletto, molla)
+			if genere != G_PALETTA:
+				evento("fine_corsa", nome, null)
+		4:  # LimitEvents_BOS
+			if genere != G_PALETTA:
+				evento("a_riposo", nome, null)
+		5:  # SpinnerEvents_Spin
+			evento("giro", nome, null)
+		6:  # TargetEvents_Dropped
+			_aggiorna_bersagli()
+			evento("abbattuto", nome, null)
+		7:  # TargetEvents_Raised
+			_aggiorna_bersagli()
+			evento("rialzato", nome, null)
+		1:
+			if genere == G_SENSORE or genere == G_BUCA:
+				if genere == G_BUCA:
+					_aggiorna_buche()
+				evento("entra", nome, b)
+			elif genere == G_PALETTA:
+				evento("paletta", nome, b)
+			else:
+				evento("colpito", nome, b)
+		2:
+			if genere == G_BUCA:
+				_aggiorna_buche()
+			evento("esce", nome, b)
+		8:
+			evento("fionda", nome, b)
+		9:  # VPX: urto con la paletta in movimento (FlipperEvents_Collide, con la velocità) = per noi «paletta» come Hit
+			evento("paletta", nome, b)
+
+func _leggi_palla(b, id: int) -> void:
+	var r: PackedFloat32Array = mondo.leggi_palla(id)
+	if r.size() < 10:
+		return
+	b.pos = Vector3(r[0], r[1], r[2])
+	b.vel = Vector3(r[3], r[4], r[5])
+	b.angmom = Vector3(r[6], r[7], r[8])
+	b.locked_in_kicker = r[9] > 0.5
+	_letto[b] = [b.pos, b.vel, b.angmom, b.locked_in_kicker]
+
+## buche: pallina presa (id del mondo → specchio GDScript)
+func _aggiorna_buche() -> void:
+	for k in _buche_mondo:
+		var st: PackedInt32Array = mondo.buca_stato(_buche_mondo[k])
+		k.palla_presa = _palla_mondo.get(st[0])
+		k.ultima_presa = _palla_mondo.get(st[1])
+
+## azioni dello script su una buca col motore C++ (Kick, CreateBall, DestroyBall)
+func buca_mondo(k, cosa: String, a: Array):
+	var kid: int = _buche_mondo.get(k, -1)
+	if kid < 0:
+		return null if cosa == "crea" else 0
+	_allinea_palline()
+	var r = null
+	match cosa:
+		"calcia":
+			mondo.buca_calcia(kid, float(a[0]), float(a[1]), float(a[2]), a[3])
+		"crea":
+			var id: int = mondo.buca_crea_palla(kid, float(a[0]), float(a[1]))
+			if id >= 0:
+				var b := PallaVPX.new()
+				b.fisica = self
+				b.radius = float(a[0])
+				b.mass = float(a[1])
+				b.id = _prossimo_id
+				_prossimo_id += 1
+				palline.append(b)
+				_id_mondo[b] = id
+				_palla_mondo[id] = b
+				r = b
+		"distruggi":
+			var id: int = mondo.buca_distruggi_palla(kid)
+			r = 0
+			if id >= 0:
+				var b = _palla_mondo.get(id)
+				_palla_mondo.erase(id)
+				if b != null:
+					_id_mondo.erase(b)
+					_letto.erase(b)
+					palline.erase(b)
+				r = 1
+	for b in palline:
+		if _id_mondo.has(b):
+			_leggi_palla(b, _id_mondo[b])
+	_aggiorna_buche()
+	return r
+
+func _leggi_bersaglio(bz, id: int) -> void:
+	var r: PackedFloat32Array = mondo.stato_bersaglio(id)
+	if r.size() < 6:
+		return
+	bz.is_dropped = r[0] > 0.5; bz.offset = r[1]; bz.move_animation = r[2] > 0.5; bz.move_down = r[3] > 0.5
+	bz.time_stamp = int(r[4]); bz.hit_event = r[5] > 0.5
+	_letto_bz[bz] = _stato_bz(bz)
+
+static func _stato_bz(bz) -> Array:
+	return [bz.is_dropped, bz.offset, bz.move_animation, bz.move_down, bz.time_stamp, bz.hit_event]
+
+func _aggiorna_bersagli() -> void:
+	for e in _bersagli_mondo:
+		_leggi_bersaglio(e[0], e[1])
+
+## script: IsDropped col motore C++
+func bersaglio_mondo(bz, v: bool) -> void:
+	for e in _bersagli_mondo:
+		if e[0] == bz:
+			_spingi_bersaglio(bz, e[1])
+			mondo.bersaglio_giu(e[1], v)
+			_leggi_bersaglio(bz, e[1])
+			return
+
+func _spingi_bersaglio(bz, id: int) -> void:
+	var st := _stato_bz(bz)
+	if st != _letto_bz.get(bz, []):
+		mondo.scrivi_bersaglio(id, PackedFloat32Array([1.0 if st[0] else 0.0, st[1], 1.0 if st[2] else 0.0, 1.0 if st[3] else 0.0, float(st[4]), 1.0 if st[5] else 0.0]))
+
+## palline: nuove, tolte, cambiate dal gioco (lancio, spinta…) → nel mondo
+func _allinea_palline() -> void:
+	for b in _id_mondo.keys():
+		if not palline.has(b):
+			mondo.togli_palla(_id_mondo[b])
+			_palla_mondo.erase(_id_mondo[b])
+			_id_mondo.erase(b)
+			_letto.erase(b)
+	for b in palline:
+		if not _id_mondo.has(b):
+			var id: int = mondo.nuova_palla(b.pos, b.vel, b.radius, b.mass)
+			_id_mondo[b] = id
+			_palla_mondo[id] = b
+			if b.angmom != Vector3.ZERO or b.locked_in_kicker:
+				mondo.scrivi_palla(id, b.pos, b.vel, b.angmom, b.locked_in_kicker)
+			_letto[b] = [b.pos, b.vel, b.angmom, b.locked_in_kicker]
+		else:
+			var l: Array = _letto[b]
+			if l[0] != b.pos or l[1] != b.vel or l[2] != b.angmom or l[3] != b.locked_in_kicker:
+				mondo.scrivi_palla(_id_mondo[b], b.pos, b.vel, b.angmom, b.locked_in_kicker)
+
+## stato di spinner, cancelletto, molla: lista di numeri (mondo_vpx.cpp, stato_mobile)
+func _leggi_mobile(mv, id: int) -> void:
+	var r: PackedFloat32Array = mondo.stato_mobile(id)
+	if mv is PezziVPX.SpinnerVPX and r.size() >= 2:
+		mv.angle = r[0]; mv.anglespeed = r[1]
+		_letto_mob[mv] = [mv.angle, mv.anglespeed]
+	elif mv is PezziVPX.CancelloVPX and r.size() >= 8:
+		mv.angle = r[0]; mv.anglespeed = r[1]; mv.open = r[2] > 0.5; mv.forced_move = r[3] > 0.5
+		mv.hit_direction = r[4] > 0.5; mv.angle_min = r[5]; mv.angle_max = r[6]; mv.enabled = r[7] > 0.5
+		_letto_mob[mv] = [mv.angle, mv.anglespeed]
+	elif mv is PezziVPX.MollaVPX and r.size() >= 7:
+		mv.pos = r[0]; mv.speed = r[1]; mv.pull_force = r[2]; mv.fire_timer = int(r[3]); mv.fire_speed = r[4]
+		mv.fire_bounce = r[5]; mv.travel_limit = r[6]
+		mv.set_objects(mv.pos)
+		_letto_mob[mv] = [mv.pos, mv.speed, mv.pull_force, mv.fire_timer, mv.fire_speed, mv.fire_bounce, mv.travel_limit]
+
+func _stato_scritto(mv) -> Array:
+	if mv is PezziVPX.MollaVPX:
+		return [mv.pos, mv.speed, mv.pull_force, mv.fire_timer, mv.fire_speed, mv.fire_bounce, mv.travel_limit]
+	return [mv.angle, mv.anglespeed]
+
+## azione dello script su un pezzo quando il motore C++ è in uso (Gate.Open, Plunger.PullBack, Plunger.Fire)
+func azione_mondo(mv, cosa: String, v: bool) -> void:
+	for e in _mobili_mondo:
+		if e[0] == mv:
+			_spingi_mobile(e[0], e[1])
+			match cosa:
+				"apri": mondo.apri_cancello(e[1], v)
+				"tira": mondo.tira_molla(e[1])
+				"lascia": mondo.lascia_molla(e[1])
+			_leggi_mobile(e[0], e[1])
+			return
+
+func _spingi_mobile(mv, id: int) -> void:
+	var st := _stato_scritto(mv)
+	if st != _letto_mob.get(mv, []):
+		mondo.scrivi_mobile(id, PackedFloat32Array(st))
+
+func _avanza_mondo(n: int) -> void:
+	if not _limiti_inviati:
+		_limiti_inviati = true
+		for lv in limiti_velocita:
+			mondo.limite_velocita(float(lv["max"]), int(lv["ogni_ms"]))
+	_allinea_palline()
+	for i in palette.size():
+		var pv = palette[i]
+		mondo.premi(i, pv.sol_state)
+		var lp: Array = _letto_pal[i]
+		if lp[0] != pv.angle_cur or lp[1] != pv.angle_speed or lp[2] != pv.angular_momentum:
+			mondo.scrivi_paletta(i, pv.angle_cur, pv.angle_speed, pv.angular_momentum)
+	for e in _mobili_mondo:
+		_spingi_mobile(e[0], e[1])
+	for e in _bersagli_mondo:
+		_spingi_bersaglio(e[0], e[1])
+	mondo.avanza_ms(n)
+	for e in _mobili_mondo:
+		_leggi_mobile(e[0], e[1])
+	_aggiorna_bersagli()
+	tempo_ms = mondo.tempo_ms()
+	conta_giri = mondo.giri()
+	for b in palline:
+		if _id_mondo.has(b):
+			_leggi_palla(b, _id_mondo[b])
+	_aggiorna_buche()
+	for i in palette.size():
+		var st: PackedFloat32Array = mondo.stato_paletta(i)
+		var pv = palette[i]
+		pv.angle_cur = st[0]
+		pv.angle_speed = st[1]
+		pv.angular_momentum = st[2]
+		_letto_pal[i] = [pv.angle_cur, pv.angle_speed, pv.angular_momentum]

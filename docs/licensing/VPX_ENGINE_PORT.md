@@ -124,6 +124,42 @@ in GDScript (ball motion, contacts, flippers), the next ones to move to the orig
 All test suites pass. Libraries built for Linux x86_64, Windows x86_64 (MinGW) and Android arm64; Raspberry Pi
 (Linux arm64) still to build on the device. The GDScript fallback is still the translation.
 
+## The whole engine in C++ (2026-11-29, evening)
+Goal: **speed** on phones and Raspberry Pi (the precision was already that of VPX: the separation from the VPX shots
+follows VPX's own random scatter, see above). The GDExtension class `MotoreVPX` (`motore_cpp/src/motore_vpx.cpp`)
+runs the whole physics in C++, in `motore_cpp/vpx_originale/ponte/mondo_vpx.cpp`:
+- **original VPX classes, compiled unchanged**: ball (`HitBall`), flippers (`HitFlipper`), playfield and glass
+  (`HitPlane`), every static shape, bumpers (`BumperHitCircle`), slingshots (`LineSegSlingshot`), triggers
+  (`TriggerLineSeg`, `TriggerHitCircle`, polygon triggers `Hit3DPoly`), spinners (`HitSpinner`), gates (`HitGate`),
+  plunger (`HitPlunger`, `hitplunger.cpp`), kicker hole (`KickerHitCircle`: extract of `kicker.cpp` with only its three
+  physics functions, unchanged, and the `kickerHitMesh.h` data), hit search (`HitKD`, `kdtree.cpp`, used for both the
+  static and the moving parts; VPX uses a quadtree for the static ones, which needs a file without free licence; the
+  kd-tree is a VPX option and finds the same colliders);
+- **our container**, following the VPX algorithm step by step: the per-millisecond part of
+  `PhysicsEngine::UpdatePhysics` and `PhysicsSimulateCycle` (flipper stop time, static counts, random order of static
+  and moving tests, contacts for profiles 10.8 / 10.9, ball spin hack, `rand_mt_01` of VPX); `Gate::put_Open`,
+  `Kicker::KickXYZ` / `CreateSizedBallWithMass` / `DestroyBall`, `Player::CreateBall`, the `PhysicSetup` of the parts,
+  `HitTarget::UpdateAnimation` / `put_IsDropped` (every physics millisecond, as our GDScript version), the speed limiter
+  of the table script (our code); events go back to Godot inside the step, as VPX script events;
+- **stand-ins written by us** only from how the GPL files use them: plunger part, plunger sensor handler and launch
+  input (`input/PlungerHandler.h`: our engine has no mechanical plunger sensor, so `hitplunger.cpp` runs its own
+  "no handler" path: rest position, no hit velocity), kicker part, ball control (none). The VPX files without the GPL
+  line are never opened.
+
+`FisicaVPX` uses `MotoreVPX` **only when every part of the table is supported** (never half and half; `perche_gdscript`
+names the first missing part); otherwise everything runs in GDScript. `MOTORE_VPX_MONDO=0` switches it off. The
+GDScript balls, flippers and parts stay as mirrors: the game reads and writes them, the C++ world follows.
+Results, PC, pilot table (60 317 colliders, everything in C++):
+- tests: the same small tables in C++ and GDScript give the same path (at most 0.07 VPU apart in 3 s) and the same
+  events; plunger launch, gate and spinner give the same result;
+- bench against the VPX shots: flippers identical (0.00°), the separation from VPX at the same millisecond as before
+  in the shots (VPX random scatter), average 3.4 mm on 23 shots (GDScript 3.9 mm, chaos after the separation);
+  spinners, gates, plunger (0.2 mm) and targets of the same quality as the GDScript version;
+- speed (`tools/velocita_vpx.tscn`, shots towards targets, bumper and spinner, 16 ms frames): **0.012 ms of
+  computing per game ms, peak 1.3 ms per frame**; before (only hit tests in C++) 0.18 ms and 6.9 ms; all GDScript
+  0.49 ms and 84 ms.
+Not measured yet: phone and Raspberry Pi.
+
 ## How we checked that it behaves like VPX
 1. **VPX as a black box.** Our local VPX fork (to be published with its source) has a measurement mode
    (`VPX_MISURA2D`, our own GPL code in `src/renderer/Export2D.cpp`): the real table plays scripted test shots and writes **numbers only** (ball position

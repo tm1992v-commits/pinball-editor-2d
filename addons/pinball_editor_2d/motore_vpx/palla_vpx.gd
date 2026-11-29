@@ -101,6 +101,8 @@ func collide_3d_wall(n: Vector3, el: float, calo: float, fric: float, scatter_an
 	if dot > 1.0 and scatter_angle > 1.0e-5:
 		var s: float = fisica.rand_m11()
 		s *= (1.0 - s * s) * 2.59808 * scatter_angle
+		if fisica._traccia_urti:
+			print("  DEVIAZIONE CASUALE ms %d: %.2f gradi (massimo %.2f)" % [fisica.tempo_ms, rad_to_deg(s), rad_to_deg(scatter_angle)])
 		var rs := sin(s)
 		var rc := cos(s)
 		var vx := vel.x

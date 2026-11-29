@@ -129,6 +129,9 @@ func do_collide(b, hitnormal: Vector3, hitbit: bool, new_ball: bool) -> void:
 ## Kick / KickZ / KickXYZ dello script: angolo in gradi (0 = verso l'alto del tavolo), velocità in VPU per 10 ms,
 ## inclinazione in radianti (o gradi se > 90°, come VPX)
 func kick(angolo: float, velocita: float, inclinazione := 0.0, dx := 0.0, dy := 0.0, dz := 0.0) -> void:
+	if fisica != null and fisica.mondo != null:
+		fisica.buca_mondo(self, "calcia", [angolo, velocita, inclinazione, Vector3(dx, dy, dz)])
+		return
 	var b = palla_presa
 	if b == null:
 		return
@@ -161,6 +164,8 @@ func kick(angolo: float, velocita: float, inclinazione := 0.0, dx := 0.0, dy := 
 func crea_pallina(raggio := 25.0, massa := 1.0):
 	if fisica == null:
 		return null
+	if fisica.mondo != null:
+		return fisica.buca_mondo(self, "crea", [raggio, massa])
 	var b = fisica.nuova_pallina(Vector3(center.x, center.y, bb_min.z + 0.1), Vector3.ZERO, raggio, massa)
 	b.coll.hitflag = true                         # «hack» di VPX: evita la presa all'uscita
 	do_collide(b, Vector3.ZERO, false, true)
@@ -168,6 +173,8 @@ func crea_pallina(raggio := 25.0, massa := 1.0):
 
 ## DestroyBall: toglie la pallina presa; restituisce quante (0 o 1)
 func distruggi_pallina() -> int:
+	if fisica != null and fisica.mondo != null:
+		return fisica.buca_mondo(self, "distruggi", [])
 	if palla_presa == null:
 		return 0
 	var b = palla_presa

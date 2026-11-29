@@ -222,3 +222,17 @@ Sessions before 2026-11-26 are summarised by version in `CHANGELOG.md` (0.1 → 
   parts now stay in the grid so the script can enable them. editor_app b4447b6. Tests green, old shots unchanged.
 - Next: kickers (parts/kicker.cpp: capture, kick, fall through), drop targets; then the `TavoloVPX` game class.
 
+## Session 2026-11-29 E – whole VPX engine in C++
+- **Goal:** move the whole physics loop to C++ with the original GPL VPX code, for speed (precision was already that
+  of VPX).
+- **Done:** `MotoreVPX` (Godot class) and `mondo_vpx.cpp` (world): original `HitBall`, `HitFlipper`, `HitPlane`,
+  all static shapes, `BumperHitCircle`, `LineSegSlingshot`, triggers (lines, circles, polygons), `HitSpinner`,
+  `HitGate` (+ `Gate::put_Open`), `HitPlunger` (`hitplunger.cpp` unchanged, `PullBack`/`Fire`), `KickerHitCircle`
+  (extract of `kicker.cpp`, unchanged physics) with `Kick`/`CreateBall`/`DestroyBall`, hit/drop target state,
+  kd-tree (`kdtree.cpp` unchanged). New files checked: `// license:GPLv3+`, identical to master `aa9cd017b`.
+  `FisicaVPX` switches to it only when every part is supported; GDScript parts stay as mirrors.
+- **Checks:** new engine tests (C++ vs GDScript on small tables: path within 0.07 VPU in 3 s, same events; plunger,
+  gate, spinner same result); VPX bench on the pilot table: flippers 0.00°, separation at the same ms as before,
+  average 3.4 mm (23 shots), plunger 0.2 mm; speed 0.012 ms per ms, peak 1.3 ms per 16 ms frame (before 0.18 / 6.9).
+- **Commits:** local only (no push).
+

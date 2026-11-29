@@ -11,6 +11,12 @@ static hit tests faster with the same results. The game can run on the VPX engin
 "VPX physics" in the table panel).
 
 ## 2. Last completed
+- 2026-11-29 (evening): **the whole VPX engine runs in C++** (GDExtension class `MotoreVPX`,
+  `motore_cpp/vpx_originale/ponte/mondo_vpx.cpp`): original VPX ball, flippers, plunger, spinners, gates, kicker hit
+  circle, triggers, bumpers, slingshots, kd-tree search, and our container following `PhysicsSimulateCycle`.
+  `FisicaVPX` uses it only when every part of the table is supported (else all GDScript; `MOTORE_VPX_MONDO=0` off).
+  Same results as GDScript (tests and VPX bench); pilot table on a PC 0.012 ms per game ms, peak 1.3 ms per frame
+  (`tools/velocita_vpx.tscn`). Libraries: Linux, Windows, Android arm64. Not measured on a phone or Raspberry yet.
 - 2026-11-29 (night): the native part now **compiles the original VPX hit objects** (`motore_cpp/vpx_originale/`,
   GPL files unchanged + our replacement headers), default for static shapes and wire lines. Same precision as the
   translation: the bench "separation" time is identical in every shot, so the separation from VPX comes from the parts
@@ -28,6 +34,11 @@ static hit tests faster with the same results. The game can run on the VPX engin
 - Plugin: main-screen tab, Tools menu, autoloads, `@tool` scripts, install test `tools/prova_plugin.sh`.
 
 ## 3. Next actions, in order
+0. **Engine in C++ – leftovers**: the bench resets nothing between shots (a shot can start with the state left by the
+   previous one: reset parts and random state per shot); the VPX measuring mode could write the random state at the
+   start of every shot so that the bench follows VPX also after random scatter; speed on the phone (needs the owner's
+   OK for any APK); Raspberry library to build on the Pi.
+*(Strategy confirmed on 2026-11-29, D-032: native Godot engine; lights, script devices and analog sensors are designed natively, measured against VPX as a black box.)*
 1. **Lights**: rebuild the light engine in Godot from the VPX light parameters (state, blink pattern, fading,
    intensity, colour), compared side by side with VPX; light groups instead of one image per light.
 2. **Table-script devices** (magnets, turntables, saucers, ball stacks): our own code, measured against VPX. The VPX

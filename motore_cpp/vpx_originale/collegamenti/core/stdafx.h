@@ -24,6 +24,18 @@
 #ifdef __SSSE3__
    #include <tmmintrin.h>
 #endif
+// aligned memory for the kd-tree (physics/kdtree.cpp), same rule as VPX core/main.h (GPLv3+)
+#ifdef _WIN32
+   #include <malloc.h>
+#elif defined(__ANDROID__) // aligned_alloc needs a newer Android API level than the one Godot targets
+   #include <malloc.h>
+   #define _aligned_malloc(size, align) memalign(align, size)
+   #define _aligned_free free
+#else
+   #include <cstdlib>
+   #define _aligned_malloc(size, align) aligned_alloc(align, size)
+   #define _aligned_free free
+#endif
 #include "physics/physconst.h"
 
 #include "core/def_fisica.h"

@@ -37,9 +37,12 @@ Copyright (C) 2000-2026 Visual Pinball development team and contributors – GPL
   `// license:GPLv3+`), Copyright (C) The Visual Pinball X developers. The table-script rules in
   `motore_vpx/script_vpx.gd` (speed limiter, magnets, parts made solid or not by the script) are our own code.
 - **Original VPX C++ code compiled in the native part (2026-11-29)**: `motore_cpp/vpx_originale/vpx/` contains
-  `src/physics/collide.cpp`, `collideex.cpp`, `hitball.cpp`, `src/math/math.cpp` and their headers, copied unchanged
-  from VPX (all marked `// license:GPLv3+`), Copyright (C) The Visual Pinball X developers; our own replacement headers
-  and bridge are in `motore_cpp/vpx_originale/collegamenti/` and `ponte/`.
+  `src/physics/collide.cpp`, `collideex.cpp`, `hitball.cpp`, `hitflipper.cpp`, `hitplunger.cpp`, `kdtree.cpp`,
+  `src/math/math.cpp`, `src/meshes/kickerHitMesh.h` and their headers, copied unchanged from VPX, and the kicker hit
+  circle physics extracted unchanged from `src/parts/kicker.cpp` (all marked `// license:GPLv3+`), Copyright (C) The
+  Visual Pinball X developers. The whole engine in C++ (`MotoreVPX`, `ponte/mondo_vpx.cpp`) follows the algorithm of
+  VPX `PhysicsEngine.cpp` and the physics setup of the parts (GPLv3+); our own replacement headers and bridge are in
+  `motore_cpp/vpx_originale/collegamenti/` and `ponte/`.
 - **sse2neon** (`motore_cpp/vpx_originale/terze_parti/sse2neon.h`, as shipped with VPX): Copyright (c) 2015-2025
   SSE2NEON Contributors, MIT licence (notice inside the file); used unchanged for ARM builds.
 

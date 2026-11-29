@@ -256,8 +256,13 @@ class SpinnerVPX extends UrtiVPX.Urto:
 
 	## d = proprietà del pezzo (X, Y, Rotation, Length, Height, Damping, Elasticity, AngleMin, AngleMax);
 	## base = altezza della superficie sotto il pezzo
+	var dati := {}                      # proprietà del pezzo e altezza del piano (per il motore C++, 29/11)
+	var base_z := 0.0
+
 	func _init(d: Dictionary, base: float, f) -> void:
 		fisica = f
+		dati = d
+		base_z = base
 		tipo_obj = U.Tipo.SPINNER
 		length = float(d.get("Length", 80.0))
 		height = float(d.get("Height", 60.0))
@@ -421,8 +426,13 @@ class CancelloVPX extends UrtiVPX.Urto:
 	var _balls: Array = []
 	var _ball_s: Array = []
 
+	var dati := {}                      # proprietà del pezzo e altezza del piano (per il motore C++, 29/11)
+	var base_z := 0.0
+
 	func _init(d: Dictionary, base: float, f) -> void:
 		fisica = f
+		dati = d
+		base_z = base
 		tipo_obj = U.Tipo.GATE
 		var length := float(d.get("Length", 100.0))
 		height = float(d.get("Height", 50.0))
@@ -590,6 +600,9 @@ class CancelloVPX extends UrtiVPX.Urto:
 
 	## Script del tavolo: Gate.Open = vero/falso (Gate::put_Open)
 	func apri(v: bool) -> void:
+		if fisica != null and fisica.mondo != null:
+			fisica.azione_mondo(self, "apri", v)
+			return
 		hit_direction = false
 		angle_max = d_angle_max
 		angle_min = d_angle_min
@@ -758,8 +771,13 @@ class MollaVPX extends UrtiVPX.Urto:
 
 	## d = proprietà del pezzo (X, Y, Width, Stroke, ParkPosition, FireSpeed, PullSpeed, MechStrength, MomentumXfer,
 	## ScatterVelocity, AutoPlunger, MechPlunger); box = riquadro dell'urto esportato (dà l'altezza del corpo e del piano)
+	var dati := {}                      # proprietà del pezzo (per il motore C++, 29/11)
+	var box_urto: Array = []
+
 	func _init(d: Dictionary, box: Array, f) -> void:
 		fisica = f
+		dati = d
+		box_urto = box
 		tipo_obj = U.Tipo.PLUNGER
 		var vx := float(d.get("X", 0.0))
 		var vy := float(d.get("Y", 0.0))
@@ -815,6 +833,9 @@ class MollaVPX extends UrtiVPX.Urto:
 
 	## Script: Plunger.PullBack (tasto premuto)
 	func pull_back() -> void:
+		if fisica != null and fisica.mondo != null:
+			fisica.azione_mondo(self, "tira", true)
+			return
 		if pull_back_and_retract:
 			speed = 0.0
 			pull_force = speed_pull
@@ -830,6 +851,9 @@ class MollaVPX extends UrtiVPX.Urto:
 
 	## Script: Plunger.Fire (tasto lasciato); automatica = dal fondo corsa
 	func fire_script() -> void:
+		if fisica != null and fisica.mondo != null:
+			fisica.azione_mondo(self, "lascia", true)
+			return
 		if auto_plunger:
 			fire(1.0)
 		else:

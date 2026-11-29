@@ -3,8 +3,11 @@
 `src/statici_vpx.cpp` is the C++ version of the hit tests of the static shapes of the VPX physics (line segments,
 circles, vertical lines, wire-ramp 3D lines, points, triangles, solid polygons). It is the same code as
 `addons/pinball_editor_2d/motore_vpx/urti_vpx.gd`, translated from the GPL files of Visual Pinball X, only faster.
-The rest of the engine stays in GDScript. If the library for a platform is missing, the plugin uses the GDScript
-version by itself (same physics, slower). Licence: GPL-3.0-or-later.
+Since 2026-11-29 the library also contains **`MotoreVPX`**: the whole engine (ball, flippers, plunger, spinners,
+gates, kickers, targets, triggers, bumpers, slingshots, the 1 ms cycle) with the ORIGINAL VPX classes compiled
+unchanged (`vpx_originale/`, see its `LEGGIMI.md`). `FisicaVPX` uses it when every part of the table is supported;
+otherwise the engine stays in GDScript (with `StaticiVPX` for the hit tests). If the library for a platform is
+missing, the plugin uses the GDScript version by itself (same physics, slower). Licence: GPL-3.0-or-later.
 
 ## Build
 Requirements: Python 3, SCons, a C++17 compiler; godot-cpp is downloaded by `./prendi_godot_cpp.sh`.

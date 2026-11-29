@@ -83,6 +83,8 @@ func _esegui() -> void:
 	await _test_magnete_attira()
 	_test_vpx_buca()
 	_test_vpx_bersaglio()
+	_test_vpx_mondo()
+	_test_vpx_mondo_mobili()
 	await _test_calo()          # (chiude il tavolo di prova: resta l'ultima)
 	print("\n==== MOTORE: %d OK, %d FALLITI ====" % [ok, falliti.size()])
 	for f in falliti:
@@ -416,6 +418,110 @@ func _test_magnete_attira() -> void:
 static func _vpx_minimo(urti: Array, elementi: Array) -> FisicaVPX:
 	var js := {"fisica": {"gravita": [0.0, 0.3, -1.78]}, "tavolo": {"bordi": [0, 0, 1000, 2000]}, "urti_tutti": urti, "elementi": elementi}
 	return CaricaVPX.da_info(js)["fisica"]
+
+## 29/11 (piano «MONDO C++»): lo stesso tavolo minimo nel motore C++ completo (MotoreVPX, classi originali di VPX) e
+## nel motore GDScript: la pallina deve fare lo stesso percorso, con gli stessi eventi
+static func _tavolo_mondo(con_paletta: bool) -> Dictionary:
+	var urti := [
+		{"tipo": "linea", "parte": "Muro", "p": [300, 600, 300, 1500], "box": [300, 600, 0, 300, 1500, 50], "elasticita": 0.6},
+		{"tipo": "linea", "parte": "Muro", "p": [300, 1500, 300, 600], "box": [300, 600, 0, 300, 1500, 50], "elasticita": 0.6},
+		{"tipo": "linea", "parte": "Muro", "p": [700, 1500, 700, 600], "box": [700, 600, 0, 700, 1500, 50], "elasticita": 0.6},
+		{"tipo": "linea", "parte": "Muro", "p": [700, 600, 700, 1500], "box": [700, 600, 0, 700, 1500, 50], "elasticita": 0.6},
+		{"tipo": "fionda", "parte": "Sling", "p": [420, 1250, 330, 1100], "box": [330, 1100, 0, 420, 1250, 50], "elasticita": 0.5},
+		{"tipo": "cerchio", "parte": "B1", "p": [520, 900, 30], "box": [490, 870, 0, 550, 930, 50], "elasticita": 0.4},
+		{"tipo": "fionda", "parte": "Sling", "p": [330, 1100, 420, 1250], "box": [330, 1100, 0, 420, 1250, 50], "elasticita": 0.5},
+		{"tipo": "sensore", "parte": "S1", "p": [350, 1040, 40], "box": [310, 1000, 0, 390, 1080, 50]},
+	]
+	var fis := {"gravita": [0.0, 0.3, -1.78], "bumper": [{"parte": "B1", "forza": 8.0, "soglia": 1.0}],
+		"fionde": [{"parte": "Sling", "forza": 6.0, "soglia": 2.0}]}
+	if con_paletta:
+		urti.append({"tipo": "paletta", "parte": "LF", "box": [380, 1350, 0, 560, 1450, 50]})
+		fis["palette"] = [{"parte": "LF", "centro": [400, 1400], "raggio_base": 21.5, "raggio_punta": 13.0, "lunghezza": 130.0,
+			"angolo_inizio": 121.0, "angolo_fine": 70.0}]
+	return {"fisica": fis, "tavolo": {"bordi": [0, 0, 1000, 2000]}, "urti_tutti": urti, "elementi": []}
+
+func _test_vpx_mondo() -> void:
+	if not ClassDB.class_exists("MotoreVPX"):
+		print("  (motore C++ assente: prova del mondo C++ saltata)")
+		return
+	for con_paletta in [false, true]:
+		var js := _tavolo_mondo(con_paletta)
+		var fc: FisicaVPX = CaricaVPX.da_info(js)["fisica"]
+		FisicaVPX.solo_gdscript = true
+		var fg: FisicaVPX = CaricaVPX.da_info(_tavolo_mondo(con_paletta))["fisica"]
+		FisicaVPX.solo_gdscript = false
+		controlla(fc.mondo != null and fg.mondo == null, "mondo C++: tavolo minimo tutto in C++ (%s), riserva GDScript a parte" % fc.perche_gdscript)
+		var bc := fc.nuova_pallina(Vector3(450, 700, 25), Vector3(1.5, 2.0, 0))
+		var bg := fg.nuova_pallina(Vector3(450, 700, 25), Vector3(1.5, 2.0, 0))
+		var scarto := 0.0
+		for t in 300:
+			if t == 150:
+				fc.nuova_pallina(Vector3(360, 950, 25), Vector3(-0.5, 4.0, 0))
+				fg.nuova_pallina(Vector3(360, 950, 25), Vector3(-0.5, 4.0, 0))
+			if t > 150:
+				scarto = maxf(scarto, fc.palline[1].pos.distance_to(fg.palline[1].pos))
+			if con_paletta and t == 60:
+				fc.palette[0].premi(true)
+				fg.palette[0].premi(true)
+			fc.avanza_ms(10)
+			fg.avanza_ms(10)
+			scarto = maxf(scarto, bc.pos.distance_to(bg.pos))
+		var ev_c := fc.eventi.map(func(e): return e[0] + ":" + e[1])
+		var ev_g := fg.eventi.map(func(e): return e[0] + ":" + e[1])
+		print("  mondo C++ %s: scarto massimo %.4f VPU in 3 s, fine C++ %s GDScript %s, eventi C++ %s | GDScript %s" % ["con paletta" if con_paletta else "senza paletta", scarto, bc.pos, bg.pos, ev_c, ev_g])
+		controlla(scarto < 1.0 and ev_c == ev_g and ev_c.has("entra:S1") and ev_c.has("fionda:Sling"), "mondo C++ (%s): stesso percorso del GDScript (scarto %.3f VPU) e stessi eventi" % ["paletta" if con_paletta else "muri, bumper, fionda, sensore", scarto])
+		if con_paletta:
+			controlla(absf(fc.palette[0].angle_cur - fg.palette[0].angle_cur) < 0.001, "mondo C++: paletta originale di VPX allo stesso angolo del GDScript")
+
+## 29/11: spinner, cancelletto e molla ORIGINALI di VPX nel motore C++ contro la versione GDScript (lancio con
+## Plunger.PullBack / Plunger.Fire, la pallina sale, passa il cancelletto e fa girare lo spinner)
+static func _tavolo_mobili() -> Dictionary:
+	var urti := [
+		{"tipo": "linea", "parte": "Corsia", "p": [820, 1900, 820, 300], "box": [820, 300, 0, 820, 1900, 50]},
+		{"tipo": "linea", "parte": "Corsia", "p": [880, 300, 880, 1900], "box": [880, 300, 0, 880, 1900, 50]},
+		{"tipo": "molla", "parte": "Molla", "box": [825, 1720, 0, 875, 1820, 50], "attrito": 0.8},
+		{"tipo": "cancello", "parte": "Porta", "box": [800, 1180, 0, 900, 1220, 50]},
+		{"tipo": "spinner", "parte": "Gira", "box": [810, 780, 0, 890, 820, 60]},
+	]
+	var el := [
+		{"tipo": "molla", "nome": "Molla", "proprieta": {"X": 850.0, "Y": 1800.0, "Width": 25.0, "Stroke": 80.0, "ParkPosition": 0.1667, "FireSpeed": 300.0, "PullSpeed": 0.5}},
+		{"tipo": "cancello", "nome": "Porta", "proprieta": {"X": 850.0, "Y": 1200.0, "Length": 60.0, "Height": 50.0, "Rotation": 0.0, "CloseAngle": 0.0, "OpenAngle": 90.0, "TwoWay": true}},
+		{"tipo": "spinner", "nome": "Gira", "proprieta": {"X": 850.0, "Y": 800.0, "Length": 60.0, "Height": 60.0, "Rotation": 0.0, "Damping": 0.9879, "Elasticity": 0.3}},
+	]
+	return {"fisica": {"gravita": [0.0, 0.3, -1.78]}, "tavolo": {"bordi": [0, 0, 1000, 2000]}, "urti_tutti": urti, "elementi": el}
+
+func _test_vpx_mondo_mobili() -> void:
+	if not ClassDB.class_exists("MotoreVPX"):
+		return
+	var fc: FisicaVPX = CaricaVPX.da_info(_tavolo_mobili())["fisica"]
+	FisicaVPX.solo_gdscript = true
+	var fg: FisicaVPX = CaricaVPX.da_info(_tavolo_mobili())["fisica"]
+	FisicaVPX.solo_gdscript = false
+	controlla(fc.mondo != null and fc._mobili_mondo.size() == 3, "mondo C++: spinner, cancelletto e molla originali nel motore C++ (%s)" % fc.perche_gdscript)
+	var bc := fc.nuova_pallina(Vector3(850, 1707, 25))
+	var bg := fg.nuova_pallina(Vector3(850, 1707, 25))
+	var y_c := 2000.0
+	var y_g := 2000.0
+	for t in 300:
+		if t == 5:
+			fc.molle[0].pull_back()
+			fg.molle[0].pull_back()
+		if t == 100:
+			fc.molle[0].fire_script()
+			fg.molle[0].fire_script()
+		fc.avanza_ms(4)
+		fg.avanza_ms(4)
+		y_c = minf(y_c, bc.pos.y)
+		y_g = minf(y_g, bg.pos.y)
+	var giri_c := fc.eventi.filter(func(e): return e[0] == "giro").size()
+	var giri_g := fg.eventi.filter(func(e): return e[0] == "giro").size()
+	var porta_c := fc.eventi.any(func(e): return e[1] == "Porta")
+	var porta_g := fg.eventi.any(func(e): return e[1] == "Porta")
+	print("  mondo C++ mobili: pallina fino a y %.0f (GDScript %.0f), giri spinner %d (%d), cancelletto %s (%s), molla a riposo %.2f (%.2f)" % [y_c, y_g, giri_c, giri_g, porta_c, porta_g, fc.molle[0].pos, fg.molle[0].pos])
+	# la pallina appoggiata sulla molla che si tira è un contatto rigido: piccole differenze di arrotondamento crescono,
+	# il confronto preciso è sul banco contro VPX (tools/banco_vpx.tscn)
+	controlla(y_c < 750.0 and y_g < 750.0 and absf(y_c - y_g) < 80.0 and giri_c > 0 and absf(giri_c - giri_g) <= 1 and porta_c == porta_g and absf(fc.molle[0].pos - fg.molle[0].pos) < 0.5,
+		"mondo C++: lancio della molla, cancelletto e spinner originali come il GDScript (in cima a y %.0f / %.0f)" % [y_c, y_g])
 
 func _test_vpx_buca() -> void:
 	var f := _vpx_minimo([{"tipo": "sensore", "ruolo": "kicker", "parte": "K", "p": [500, 1000, 15], "box": [485, 985, 0, 515, 1015, 40]}],

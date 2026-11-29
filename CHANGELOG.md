@@ -3,6 +3,11 @@
 All notable changes to the official Pinball Editor 2D. Versions follow `MAJOR.MINOR.PATCH`.
 
 ## Unreleased (0.37-dev)
+- **Whole VPX engine in C++** (`MotoreVPX`): ball, flippers, plunger, spinners, gates, kickers, targets, triggers,
+  bumpers, slingshots and the 1 ms cycle run in C++ with the original VPX classes (kd-tree search included); used
+  only when every part of the table is supported, GDScript fallback otherwise (`MOTORE_VPX_MONDO=0`). Same results as
+  the GDScript engine; pilot table on a PC: 0.012 ms of computing per game ms, peak 1.3 ms per frame (before 0.18 /
+  6.9 ms). New speed tool `tools/velocita_vpx.tscn`; the bench prints which engine runs.
 - **Versioned bake package**: manifest `pacchetto.json` (schema, version, SHA-256 of every file) and a check before
   every bake import with a readable result «riuscita / con avvisi / parziale / non riuscita»
   (`editor/pacchetto_cottura.gd`, spec `docs/BAKE_PACKAGE_FORMAT.md`, test `tests/test_pacchetto.tscn`, in CI).
