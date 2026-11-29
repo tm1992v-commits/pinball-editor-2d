@@ -12,8 +12,10 @@ static hit tests faster with the same results. The game can run on the VPX engin
 
 ## 2. Last completed
 - 2026-11-29 (night): the native part now **compiles the original VPX hit objects** (`motore_cpp/vpx_originale/`,
-  GPL files unchanged + our replacement headers), default for static shapes; bench 23 shots 3.9 -> 3.1 mm. Next: the
-  1 ms loop in C++ so that ball, flippers, plunger, spinners and gates can also use the original VPX code.
+  GPL files unchanged + our replacement headers), default for static shapes and wire lines. Same precision as the
+  translation: the bench "separation" time is identical in every shot, so the separation from VPX comes from the parts
+  still in GDScript. Next: the 1 ms loop in C++ (our wrapper around the VPX PhysicsEngine logic) so that ball,
+  contacts, flippers, plunger, spinners and gates also use the original VPX code.
 - 2026-11-29 (late, unattended session, local commits only): plunger defaults re-derived from GPL files only
   (`VPX_ENGINE_PORT.md`); licence component register A/B/C/D (`LICENSE_AUDIT.md` §7); **versioned bake package**
   (`editor/pacchetto_cottura.gd`, `docs/BAKE_PACKAGE_FORMAT.md`, `tests/test_pacchetto.tscn`, in CI). Plunger bench:
