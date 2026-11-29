@@ -11,6 +11,12 @@ static hit tests faster with the same results. The game can run on the VPX engin
 "VPX physics" in the table panel).
 
 ## 2. Last completed
+- 2026-11-29 (late, unattended session, local commits only): plunger defaults re-derived from GPL files only
+  (`VPX_ENGINE_PORT.md`); licence component register A/B/C/D (`LICENSE_AUDIT.md` §7); **versioned bake package**
+  (`editor/pacchetto_cottura.gd`, `docs/BAKE_PACKAGE_FORMAT.md`, `tests/test_pacchetto.tscn`, in CI). Plunger bench:
+  run it with the table script pack (`--pack=`), otherwise the speed limiter of the script is missing.
+- Next for the package: the export writes `pacchetto.json` itself; report saved next to the table; list of
+  unsupported parts; then the guided "Import VPX table" procedure.
 - Kickers and hit/drop targets rewritten from VPX (`buca_vpx.gd`, `bersagli_vpx.gd`), checked against VPX shots.
 - Game on the VPX engine, with kicker kicks read from the table script text.
 - Native part: Linux x86_64, Windows x86_64 and Android arm64 libraries; bench equal to GDScript on 48/50 shots.
