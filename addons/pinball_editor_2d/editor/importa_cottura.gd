@@ -20,8 +20,12 @@ const TIPI := {"flipper": "palette", "spinner": "spinner", "cancello": "cancelli
 	"bumper": "bumper", "luce": "inserti"}
 ## pezzi fissi che si vedono nel fondo
 const FISSI := ["muri", "elastici", "buche", "kickback", "piani", "fionde", "rampe"]
+const Pacchetto := preload("pacchetto_cottura.gd")   # 0.37: controllo del pacchetto versionato
 
 static func importa(desc: Dictionary, cartella: String) -> Dictionary:
+	var rapporto := Pacchetto.verifica(cartella)
+	if rapporto["livello"] == Pacchetto.ERRORE:
+		return {"ok": false, "messaggio": "Importazione non riuscita.\n" + str(rapporto["testo"]), "rapporto": rapporto}
 	var fj := cartella.path_join("play2d.json")
 	if not FileAccess.file_exists(fj):
 		return {"ok": false, "messaggio": "In questa cartella non c'è una cottura di VPX (manca play2d.json)"}
@@ -234,13 +238,14 @@ static func importa(desc: Dictionary, cartella: String) -> Dictionary:
 	if not (mec.get("magneti_da_fare", []) as Array).is_empty():
 		msg += " DA FARE: " + "; ".join(mec["magneti_da_fare"]) + "."
 	msg += tab_msg
+	msg += " " + Pacchetto.breve(rapporto)
 	if str(info.get("messaggio", "")) != "":
 		msg += " " + str(info["messaggio"])
 	if not mancanti.is_empty():
 		msg += " Non trovati nel tavolo (%d): %s." % [mancanti.size(), ", ".join(mancanti.slice(0, 8)) + ("…" if mancanti.size() > 8 else "")]
 	return {"ok": fatto["fondo"], "messaggio": msg if fatto["fondo"] else "Manca fondo.png: " + msg, "presi": presi,
 		"mancanti": mancanti, "immagini": immagini, "fissi": fissi, "luci": cl, "luci_fondo": luci_fondo,
-		"tabellone": b2s, "pallina_da": str(fatto.get("pallina_da", ""))}
+		"tabellone": b2s, "pallina_da": str(fatto.get("pallina_da", "")), "rapporto": rapporto}
 
 ## TOLLERANZA DI VPX negli urti: il suo motore lascia passare la pallina in un varco più stretto di qualche centesimo
 ## di millimetro (risolve le piccole sovrapposizioni); il nostro è rigido. Con la stessa misura la pallina restava

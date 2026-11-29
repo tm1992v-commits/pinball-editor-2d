@@ -27,6 +27,7 @@ No source code was copied or translated into these files (checked 2026-11-26). T
 | `addons/pinball_editor_2d/editor/progetto_editor.gd` | VPX | command that calls the importer (`addons/pinball_editor_2d/editor/importa_vpx.gd`) |
 | `addons/pinball_editor_2d/editor/schede.gd` | VPX | property text of the kicker |
 | `addons/pinball_editor_2d/editor/importa_cottura.gd` | VPX | reads the files written by our own 2D export (play2d.json, PNG layers, camera matrices); no VPX code; skips hidden script-driven parts by name |
+| `addons/pinball_editor_2d/editor/pacchetto_cottura.gd`, `tests/test_pacchetto.gd` | VPX | checks the versioned bake package (manifest, SHA-256 integrity, result «riuscita / con avvisi / parziale / non riuscita»); only mentions the VPX engine physics file of our own bake format; our own code, no VPX code |
 | `addons/pinball_editor_2d/editor/importa_tabellone.gd` | Visual Pinball / B2S | reads the backglass image from a .directb2s file (public XML format, base64 image); no B2S or VPX code |
 | `addons/pinball_editor_2d/editor/luci_script_vpx.gd` | VPX | reads the table script as plain text (light names, routine names, collections) to choose our own light rules; no VPX code, nothing executed |
 | `addons/pinball_editor_2d/editor/meccaniche_script_vpx.gd` | VPX | reads the table script as plain text (walls removed/restored by trigger routines, rotations in timers) to create our own doors and spinning decorations; no VPX code, nothing executed |

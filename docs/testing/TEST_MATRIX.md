@@ -10,6 +10,7 @@
 | Mission blocks | interpreter, templates, timers inside missions | `godot --headless --fixed-fps 60 --path . res://tests/test_mattoncini.tscn` |
 | Acceptance | every piece in real play, with drawing | `godot --path . res://tests/test_collaudo.tscn` (window or virtual screen) |
 | Release | export packages | `godot --headless --path . res://tests/test_rilascio.tscn` |
+| Bake package | manifest, SHA-256 integrity, result «riuscita / con avvisi / parziale / non riuscita» (`../BAKE_PACKAGE_FORMAT.md`) | `godot --headless --path . res://tests/test_pacchetto.tscn` |
 | Plugin install | the plugin in a brand-new empty project: import, enable, autoloads, game starts, disable, re-enable | `tools/prova_plugin.sh /path/to/godot` |
 | VPX bench | VPX engine against shots recorded in VPX (GDScript and native part) | `godot --headless --path . res://tools/banco_vpx.tscn -- --cottura=BAKE --misura=SHOTS.json` (needs a bake you may use) |
 

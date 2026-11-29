@@ -23,6 +23,8 @@ jobs:
         run: godot --headless --path . res://tests/test_licenze.tscn | tee lic.log; grep -q " 0 FALLITI" lic.log
       - name: Editor tests
         run: godot --headless --path . res://tests/test_editor.tscn | tee editor.log; grep -q " 0 FALLITI" editor.log
+      - name: Bake package tests (manifest, integrity, import result)
+        run: godot --headless --path . res://tests/test_pacchetto.tscn | tee pac.log; grep -q " 0 FALLITI" pac.log
       - name: Mission bricks tests
         run: godot --headless --fixed-fps 60 --path . res://tests/test_mattoncini.tscn | tee mat.log; grep -q " 0 FALLITI" mat.log
       - name: Physics engine tests

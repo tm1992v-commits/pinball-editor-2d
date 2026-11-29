@@ -2,6 +2,14 @@
 
 All notable changes to the official Pinball Editor 2D. Versions follow `MAJOR.MINOR.PATCH`.
 
+## Unreleased (0.37-dev)
+- **Versioned bake package**: manifest `pacchetto.json` (schema, version, SHA-256 of every file) and a check before
+  every bake import with a readable result «riuscita / con avvisi / parziale / non riuscita»
+  (`editor/pacchetto_cottura.gd`, spec `docs/BAKE_PACKAGE_FORMAT.md`, test `tests/test_pacchetto.tscn`, in CI).
+- Licence audit: component register A/B/C/D (`docs/licensing/LICENSE_AUDIT.md` §7).
+- Plunger: the defaults used without an analogue plunger are now derived only from GPL VPX files
+  (`docs/licensing/VPX_ENGINE_PORT.md`); behaviour unchanged (plunger bench 0.1-0.2 mm).
+
 ## 0.36.1 – 2026-11-29
 - Ready-to-use editor packages (Windows, Linux) start the plugin's editor scene (`res://addons/pinball_editor_2d/editor/editor.tscn`).
 - Release workflow: attaches the packages also when the release page already exists.
