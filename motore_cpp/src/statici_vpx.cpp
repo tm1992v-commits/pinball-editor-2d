@@ -149,6 +149,14 @@ void StaticiVPX::imposta_attivo(int i, bool v) {
 
 void StaticiVPX::imposta_profilo109(bool v) { p109 = v; }
 
+void StaticiVPX::estremi_linea_3d(int i, Vector3 a, Vector3 b) {
+	if (i >= 0 && i < (int)urti.size()) {
+		urti[i].a3 = a;
+		urti[i].b3 = b;
+		urti[i].estremi = true;
+	}
+}
+
 int StaticiVPX::quanti() const { return (int)urti.size(); }
 
 int64_t StaticiVPX::conta_test() const { return conta; }
@@ -504,13 +512,15 @@ double StaticiVPX::test_poligono(const Urto &u, const Vector3 &pos, const Vector
 
 // ------------------------------------------------------------------------------------------------ ball test
 // The ORIGINAL VPX hit objects (vpx_originale/), built once in prepara() when MOTORE_VPX_ORIGINALE=1:
-// LineSeg, HitCircle, HitLineZ, HitPoint (collide.cpp), HitTriangle, Hit3DPoly (collideex.cpp). 3D lines stay ours
-// (we keep them already transformed, VPX builds them from the two ends).
+// LineSeg, HitCircle, HitLineZ, HitPoint (collide.cpp), HitLine3D, HitTriangle, Hit3DPoly (collideex.cpp). A 3D line
+// whose two ends were not given (old GDScript engine) stays ours.
 void StaticiVPX::costruisci_originali() {
 	if (mondo)
 		ponte_vpx::distruggi(mondo);
 	mondo = ponte_vpx::crea();
 	maniglia.assign(urti.size(), -1);
+	const char *f = std::getenv("MOTORE_VPX_FILI_ORIGINALI"); // bench only: 0 = wires stay ours
+	const bool fili = !(f != nullptr && f[0] == '0');
 	girati = 0;
 	degeneri = 0;
 	for (size_t k = 0; k < urti.size(); k++) {
@@ -536,6 +546,14 @@ void StaticiVPX::costruisci_originali() {
 			case PUNTO: {
 				const float p[3] = {(float)u.p.x, (float)u.p.y, (float)u.p.z};
 				h = ponte_vpx::punto(mondo, p, u.tipo_obj, p109);
+				break;
+			}
+			case LINEA_3D: {
+				if (u.estremi && fili) {
+					const float a[3] = {(float)u.a3.x, (float)u.a3.y, (float)u.a3.z};
+					const float b[3] = {(float)u.b3.x, (float)u.b3.y, (float)u.b3.z};
+					h = ponte_vpx::linea_3d(mondo, a, b, u.tipo_obj, p109);
+				}
 				break;
 			}
 			case TRIANGOLO: {
@@ -667,6 +685,7 @@ PackedFloat64Array StaticiVPX::prova(Vector3 pos, Vector3 vel, double radius, Ve
 }
 
 void StaticiVPX::_bind_methods() {
+	ClassDB::bind_method(D_METHOD("estremi_linea_3d", "i", "a", "b"), &StaticiVPX::estremi_linea_3d);
 	ClassDB::bind_method(D_METHOD("originali_girati"), &StaticiVPX::originali_girati);
 	ClassDB::bind_method(D_METHOD("originali_degeneri"), &StaticiVPX::originali_degeneri);
 	ClassDB::bind_method(D_METHOD("aggiungi_linea", "v1", "v2", "zl", "zh", "tipo_obj", "end_tol"), &StaticiVPX::aggiungi_linea);

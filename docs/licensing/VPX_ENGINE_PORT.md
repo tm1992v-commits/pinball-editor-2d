@@ -109,13 +109,18 @@ Since 2026-11-29 the native part does not only contain a translation: it **compi
   COM, player, renderer) and of the part classes. They declare only what the GPL files use. The VPX files without the
   GPL line (`parts/Collection.h`, `physics/cabinet/NudgeHandler.h`, `input/PlungerHandler.h`, the generated COM
   header…) are never opened or copied; the gate kinds use the numbers VPX writes in table data.
-- `ponte/`: our bridge. The VPX hit objects (LineSeg, HitCircle, HitLineZ, HitPoint, HitTriangle, Hit3DPoly) are
-  built once when the table is prepared and tested with their own `HitTest`. 3D wire lines stay in our translation.
+- `ponte/`: our bridge. The VPX hit objects (LineSeg, HitCircle, HitLineZ, HitPoint, HitLine3D, HitTriangle, Hit3DPoly) are
+  built once when the table is prepared and tested with their own `HitTest`.
 - `terze_parti/sse2neon.h` (MIT): used by VPX on ARM, compiled the same way here (Android, Raspberry).
 
 It is the default; `MOTORE_VPX_ORIGINALE=0` selects our previous translation. Bench on the pilot table, same shots
-recorded in VPX, translation → original code: 23 shots 3.9 → 3.1 mm average, long ramp shot 21 → 7 mm, spinner shots
-5.6 → 4.0 mm, plunger (0.2 mm) and targets (9.7 mm) unchanged; computing time unchanged (0.25 ms per game ms).
+recorded in VPX: **the original code and our translation give the same result**. The new bench column "separation"
+(first millisecond in which our ball is more than 1 / 5 VPU away from the VPX ball) is identical in every shot for the
+translation, the original code with or without the original wire lines, and the GDScript fallback (e.g. ramp 14 at
+35 / 60 ms, long ramp 27 at 155 / 450 ms). The averages over long shots differ (3.1-4.5 mm on 23 shots) only by chance
+after the separation, which is chaotic: they are **not** a precision gain. So the separation comes from the parts still
+in GDScript (ball motion, contacts, flippers), the next ones to move to the original code. Computing time unchanged
+(0.25 ms per game ms).
 All test suites pass. Libraries built for Linux x86_64, Windows x86_64 (MinGW) and Android arm64; Raspberry Pi
 (Linux arm64) still to build on the device. The GDScript fallback is still the translation.
 

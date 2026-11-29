@@ -45,6 +45,8 @@ public:
 		Vector3 tv[3];               // HitTriangle
 		Vector3 normal3;             // HitTriangle / Hit3DPoly
 		PackedVector3Array pts;      // Hit3DPoly
+		Vector3 a3, b3;              // HitLine3D ends (for the original VPX object)
+		bool estremi = false;
 	};
 
 	struct Coll {
@@ -93,6 +95,7 @@ public:
 	int aggiungi_triangolo(Vector3 a, Vector3 b, Vector3 c, Vector3 normal, int tipo_obj);
 	int aggiungi_poligono(PackedVector3Array pts, Vector3 normal, int tipo_obj);
 	void imposta_attivo(int i, bool v);
+	void estremi_linea_3d(int i, Vector3 a, Vector3 b);
 	void imposta_profilo109(bool v);
 	void prepara(double p_cella);
 	int quanti() const;

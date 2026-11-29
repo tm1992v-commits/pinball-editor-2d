@@ -403,8 +403,12 @@ class HitLineZ extends Urto:
 ## Linea 3D (HitLine3D): fili dei binari, spigoli delle rampe. Ruota il filo sull'asse z e usa HitLineZ.
 class HitLine3D extends HitLineZ:
 	var m := Basis.IDENTITY
+	var a3 := Vector3.ZERO      # estremi del filo (29/11: la parte C++ costruisce il HitLine3D originale di VPX)
+	var b3 := Vector3.ZERO
 
 	func _init(a: Vector3, b: Vector3) -> void:
+		a3 = a
+		b3 = b
 		var vl := (b - a).normalized()
 		var ax := Vector3(vl.y, -vl.x, 0.0)
 		var l := ax.length_squared()

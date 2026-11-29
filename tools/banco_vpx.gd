@@ -107,6 +107,8 @@ func _ready() -> void:
 		var err_max := 0.0
 		var nerr := 0
 		var t1 := Time.get_ticks_usec()
+		var stacco1 := -1   # 29/11: primo ms in cui la nostra pallina è a più di 1 / 5 VPU da quella di VPX
+		var stacco5 := -1
 		var ultimo: Array = c0
 		for c in cam:
 			var cms := int(c[0])
@@ -145,6 +147,10 @@ func _ready() -> void:
 					f.avanza_ms(cms - ms)
 				ms = cms
 			var d := Vector3(c[1], c[2], c[3]).distance_to(b.pos)
+			if d > 1.0 and stacco1 < 0:
+				stacco1 = cms
+			if d > 5.0 and stacco5 < 0:
+				stacco5 = cms
 			if OS.has_environment("BANCO_TRACCIA") and cms >= 56 and cms <= 400 and cms % 10 == 0:
 				print("  %d VPX (%.1f, %.1f, %.1f) v(%.2f, %.2f) | nostro (%.1f, %.1f, %.1f) v(%.2f, %.2f)%s" % [cms, c[1], c[2], c[3], c[4], c[5], b.pos.x, b.pos.y, b.pos.z, b.vel.x, b.vel.y, (" ang VPX %.1f nostro %.1f" % [c[6], rad_to_deg(pt.angle_cur)]) if pt and c.size() > 6 else ""])
 			if bz and c.size() > 7:
@@ -180,6 +186,7 @@ func _ready() -> void:
 			ev[e[0] + ":" + e[1]] = int(ev.get(e[0] + ":" + e[1], 0)) + 1
 		print("%-22s %4d ms | scarto medio %6.1f VPU (%5.1f mm), max %6.1f | fine VPX (%.0f, %.0f, %.0f) nostro (%.0f, %.0f, %.0f) | %.2f ms di calcolo per ms | eventi %s" % [
 			nome, ms, medio, medio / 1.8527, err_max, ultimo[1], ultimo[2], ultimo[3], b.pos.x, b.pos.y, b.pos.z, us / 1000.0 / maxf(1, ms), ev])
+		print("    stacco da VPX: oltre 1 VPU al ms %s, oltre 5 VPU al ms %s" % [str(stacco1) if stacco1 >= 0 else "mai", str(stacco5) if stacco5 >= 0 else "mai"])
 		if bz:
 			print("    bersaglio %s: abbattuto VPX %s nostro %s" % [bz.parte, ("al ms %d" % giu_vpx) if giu_vpx >= 0 else "no", ("al ms %d" % giu_nostro) if giu_nostro >= 0 else "no"])
 		if ml:

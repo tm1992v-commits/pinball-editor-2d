@@ -21,7 +21,7 @@ directly from master `aa9cd017b` (our fork only adds export getters to collideex
 `collide.cpp` (LineSeg, HitCircle, HitLineZ, HitPoint), `collideex.cpp` (HitTriangle, Hit3DPoly and the part
 colliders), `hitball.cpp`, `math.cpp`. Switch: environment variable `MOTORE_VPX_ORIGINALE=1` → `StaticiVPX` builds
 the original VPX objects once (`prepara()`) and calls their own HitTest for lines, circles, vertical lines, points,
-triangles and polygons; 3D lines stay ours (we keep them already transformed). Triangles that VPX finds degenerate
+triangles, polygons and 3D wire lines (the GDScript engine passes the two ends). Triangles that VPX finds degenerate
 are not tested (as in VPX). Default (variable not set): unchanged behaviour.
 Part stand-ins (`collegamenti/parts/`: gate, spinner, bumper, surface, trigger, hit target) carry only the fields
 the GPL files read; the gate kinds use the numbers VPX writes in table data.

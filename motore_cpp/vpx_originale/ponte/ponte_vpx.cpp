@@ -1,6 +1,6 @@
 // Pinball Editor 2D - bridge to the ORIGINAL VPX hit objects (see ponte_vpx.h). Our own code, GPL-3.0-or-later.
 // The objects are the VPX classes of src/physics/collide.cpp and collideex.cpp (GPLv3+, compiled unchanged):
-// LineSeg, HitCircle, HitLineZ, HitPoint, HitTriangle, Hit3DPoly. Their HitTest is called as it is.
+// LineSeg, HitCircle, HitLineZ, HitPoint, HitLine3D, HitTriangle, Hit3DPoly. Their HitTest is called as it is.
 #include "core/stdafx.h"
 #include "physics/collideex.h"
 #include "ponte_vpx.h"
@@ -67,6 +67,11 @@ int linea_z(Mondo *m, const float xy[2], float zlow, float zhigh, int tipo, bool
 int punto(Mondo *m, const float p[3], int tipo, bool p109)
 {
 	return aggiungi(m, new HitPoint(nullptr, Vertex3Ds(p[0], p[1], p[2])), tipo, ePoint, p109);
+}
+
+int linea_3d(Mondo *m, const float a[3], const float b[3], int tipo, bool p109)
+{
+	return aggiungi(m, new HitLine3D(nullptr, Vertex3Ds(a[0], a[1], a[2]), Vertex3Ds(b[0], b[1], b[2])), tipo, e3DLine, p109);
 }
 
 int triangolo(Mondo *m, const float a[3], const float b[3], const float c[3], const float atteso[3], int tipo, bool p109, bool &girato)

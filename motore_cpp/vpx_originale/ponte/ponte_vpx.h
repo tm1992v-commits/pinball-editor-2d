@@ -28,6 +28,7 @@ int linea(Mondo *m, const float v1[2], const float v2[2], float zlow, float zhig
 int cerchio(Mondo *m, const float centro[2], float raggio, float zlow, float zhigh, int tipo, bool p109);
 int linea_z(Mondo *m, const float xy[2], float zlow, float zhigh, int tipo, bool p109);
 int punto(Mondo *m, const float p[3], int tipo, bool p109);
+int linea_3d(Mondo *m, const float a[3], const float b[3], int tipo, bool p109); // wire of a wire ramp
 // triangles and polygons: `atteso` = the normal our loader computed; if VPX's own normal points the other way the
 // vertex order is reversed (VPX wants counter-clockwise) and `girato` says so. A degenerate triangle returns -1.
 int triangolo(Mondo *m, const float a[3], const float b[3], const float c[3], const float atteso[3], int tipo, bool p109, bool &girato);

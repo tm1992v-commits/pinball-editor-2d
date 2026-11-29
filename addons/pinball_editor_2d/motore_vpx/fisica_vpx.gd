@@ -145,7 +145,10 @@ func _prepara_nativo() -> void:
 			0: i = nativo.aggiungi_linea(u.v1, u.v2, u.bb_min.z, u.bb_max.z, u.tipo_obj, u.ball_radius_end_tolerance)
 			1: i = nativo.aggiungi_cerchio(u.center, u.radius, u.bb_min.z, u.bb_max.z, u.tipo_obj)
 			2: i = nativo.aggiungi_linea_z(u.xy, u.zlow, u.zhigh, u.tipo_obj)
-			3: i = nativo.aggiungi_linea_3d(u.m, u.xy, u.zlow, u.zhigh, u.bb_min, u.bb_max, u.tipo_obj)
+			3:
+				i = nativo.aggiungi_linea_3d(u.m, u.xy, u.zlow, u.zhigh, u.bb_min, u.bb_max, u.tipo_obj)
+				if nativo.has_method("estremi_linea_3d"):
+					nativo.estremi_linea_3d(i, u.a3, u.b3)
 			4: i = nativo.aggiungi_punto(u.p, u.tipo_obj)
 			5: i = nativo.aggiungi_triangolo(u.v[0], u.v[1], u.v[2], u.normal, u.tipo_obj)
 			6: i = nativo.aggiungi_poligono(u.pts, u.normal, u.tipo_obj)
