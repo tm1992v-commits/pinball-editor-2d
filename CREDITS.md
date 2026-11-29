@@ -36,6 +36,12 @@ Copyright (C) 2000-2026 Visual Pinball development team and contributors – GPL
   `hitflipper.cpp`, `hitplunger.cpp`, `physconst.h`, the `PhysicSetup` of `src/parts/gate.cpp`, `spinner.cpp`, `plunger.cpp`, the kicker and target physics of `src/parts/kicker.cpp`, `hittarget.cpp` and the data of `src/meshes/kickerHitMesh.h` (all marked
   `// license:GPLv3+`), Copyright (C) The Visual Pinball X developers. The table-script rules in
   `motore_vpx/script_vpx.gd` (speed limiter, magnets, parts made solid or not by the script) are our own code.
+- **Original VPX C++ code compiled in the native part (2026-11-29)**: `motore_cpp/vpx_originale/vpx/` contains
+  `src/physics/collide.cpp`, `collideex.cpp`, `hitball.cpp`, `src/math/math.cpp` and their headers, copied unchanged
+  from VPX (all marked `// license:GPLv3+`), Copyright (C) The Visual Pinball X developers; our own replacement headers
+  and bridge are in `motore_cpp/vpx_originale/collegamenti/` and `ponte/`.
+- **sse2neon** (`motore_cpp/vpx_originale/terze_parti/sse2neon.h`, as shipped with VPX): Copyright (c) 2015-2025
+  SSE2NEON Contributors, MIT licence (notice inside the file); used unchanged for ARM builds.
 
 ## Inspiration (ideas and measurements only, no code copied)
 - **Visual Pinball X** and **Visual Pinball Engine** (https://github.com/vpinball): table measurements, gates,

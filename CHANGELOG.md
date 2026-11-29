@@ -7,6 +7,10 @@ All notable changes to the official Pinball Editor 2D. Versions follow `MAJOR.MI
   every bake import with a readable result «riuscita / con avvisi / parziale / non riuscita»
   (`editor/pacchetto_cottura.gd`, spec `docs/BAKE_PACKAGE_FORMAT.md`, test `tests/test_pacchetto.tscn`, in CI).
 - Licence audit: component register A/B/C/D (`docs/licensing/LICENSE_AUDIT.md` §7).
+- **Original VPX C++ code in the native part**: `motore_cpp/vpx_originale/` compiles the GPL VPX hit objects
+  (`collide.cpp`, `collideex.cpp`, `hitball.cpp`, `math.cpp`, unchanged) with our own replacement headers; default for
+  the static shapes (`MOTORE_VPX_ORIGINALE=0` = previous translation). Bench: 23 shots 3.9 → 3.1 mm, long ramp
+  21 → 7 mm. Libraries rebuilt for Linux, Windows, Android arm64.
 - Plunger: the defaults used without an analogue plunger are now derived only from GPL VPX files
   (`docs/licensing/VPX_ENGINE_PORT.md`); behaviour unchanged (plunger bench 0.1-0.2 mm).
 

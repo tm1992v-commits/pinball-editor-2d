@@ -9,6 +9,13 @@ import os
 env = SConscript("godot-cpp/SConstruct")
 env.Append(CPPPATH=["src/"])
 sources = Glob("src/*.cpp")
+# 2026-11-29: ORIGINAL VPX physics files (GPLv3+, compiled unchanged) with our own replacement headers
+# (vpx_originale/collegamenti/) instead of VPX's stdafx.h; C++20 like VPX. See vpx_originale/LEGGIMI.md.
+vpx_env = env.Clone()
+vpx_env.Replace(CXXFLAGS=[f for f in env["CXXFLAGS"] if not str(f).startswith("-std=")] + ["-std=c++20", "-w"])
+vpx_env.Prepend(CPPPATH=["vpx_originale/collegamenti", "vpx_originale/vpx", "vpx_originale/ponte", "vpx_originale/terze_parti"])
+for f in ["vpx_originale/ponte/ponte_vpx.cpp", "vpx_originale/vpx/physics/collide.cpp", "vpx_originale/vpx/physics/collideex.cpp", "vpx_originale/vpx/physics/hitball.cpp", "vpx_originale/vpx/math/math.cpp"]:
+    sources.append(vpx_env.SharedObject(f))
 dest = os.environ.get("PINBALL_VPX_BIN", "../addons/pinball_editor_2d/motore_vpx/bin")
 library = env.SharedLibrary("{}/libpinball_vpx{}{}".format(dest, env["suffix"], env["SHLIBSUFFIX"]), source=sources)
 env.NoCache(library)

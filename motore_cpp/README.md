@@ -22,3 +22,8 @@ is declared in `motore_vpx/pinball_vpx.gdextension`. The same release build is u
 Run the bench twice, with and without the native part, on the same recorded shots, and compare:
 `godot --headless --path .. res://tools/banco_vpx.tscn -- --cottura=BAKE --misura=SHOTS.json` and the same with
 `MOTORE_VPX_SOLO_GDSCRIPT=1`. Any change here must keep the two versions equal.
+
+## Original VPX code (2026-11-29)
+`vpx_originale/` holds original VPX physics files (GPLv3+, unchanged) compiled into the library with our own
+replacement headers; see `vpx_originale/LEGGIMI.md`. They are the default for the static shapes;
+`MOTORE_VPX_ORIGINALE=0` uses the translation in `src/statici_vpx.cpp`.

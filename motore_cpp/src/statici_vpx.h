@@ -18,6 +18,8 @@
 
 #include <vector>
 
+namespace ponte_vpx { struct Mondo; }
+
 namespace godot {
 
 class StaticiVPX : public RefCounted {
@@ -62,18 +64,27 @@ private:
 	double cella = 32.0;
 	bool p109 = false;
 	int64_t conta = 0;
+	bool originale = false;     // original VPX hit tests (vpx_originale/), default; MOTORE_VPX_ORIGINALE=0 = ours
+	ponte_vpx::Mondo *mondo = nullptr;
+	std::vector<int> maniglia;  // VPX object of each shape (-1 = ours, -2 = degenerate for VPX)
+	int girati = 0, degeneri = 0;
+	void costruisci_originali();
 
 	double test_linea(const Urto &u, const Vector3 &pos, const Vector3 &vel, double radius, double dtime, Coll &c) const;
 	double test_cerchio(const Urto &u, const Vector3 &pos, const Vector3 &vel, double radius, double dtime, Coll &c) const;
 	double test_linea_z(const Vector2 &xy, double zl, double zh, const Vector3 &pos, const Vector3 &vel, double radius, double dtime, Coll &c) const;
 	double test_punto(const Urto &u, const Vector3 &pos, const Vector3 &vel, double radius, double dtime, Coll &c) const;
 	double test_triangolo(const Urto &u, const Vector3 &pos, const Vector3 &vel, double radius, double dtime, Coll &c) const;
+	bool test_originale(int k, const Vector3 &pos, const Vector3 &vel, double radius, double dtime, Coll &c, double &t) const;
 	double test_poligono(const Urto &u, const Vector3 &pos, const Vector3 &vel, double radius, double dtime, Coll &c) const;
 
 protected:
 	static void _bind_methods();
 
 public:
+	~StaticiVPX();
+	int originali_girati() const;
+	int originali_degeneri() const;
 	int aggiungi_linea(Vector2 v1, Vector2 v2, double zl, double zh, int tipo_obj, bool end_tol);
 	int aggiungi_cerchio(Vector2 c, double r, double zl, double zh, int tipo_obj);
 	int aggiungi_linea_z(Vector2 xy, double zl, double zh, int tipo_obj);

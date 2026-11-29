@@ -11,6 +11,11 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdlib>
+
+// 2026-11-29: ORIGINAL VPX hit tests (GPL files compiled unchanged, vpx_originale/), the default; the environment
+// variable MOTORE_VPX_ORIGINALE=0 selects our line-by-line translation below (kept for comparison and as reference).
+#include "../vpx_originale/ponte/ponte_vpx.h"
 
 using namespace godot;
 
@@ -151,6 +156,10 @@ int64_t StaticiVPX::conta_test() const { return conta; }
 // Grid instead of VPX's quadtree (same as fisica_vpx.gd prepara(): same cells, same order)
 void StaticiVPX::prepara(double p_cella) {
 	cella = p_cella;
+	// 2026-11-29: the original VPX hit objects are the default (bench: equal or closer to VPX on every shot);
+	// MOTORE_VPX_ORIGINALE=0 goes back to our translation below.
+	const char *o = std::getenv("MOTORE_VPX_ORIGINALE");
+	originale = !(o != nullptr && o[0] == '0');
 	Vector2 lo(INFINITY, INFINITY), hi(-INFINITY, -INFINITY);
 	for (const Urto &u : urti) {
 		lo = lo.min(Vector2(u.bb_min.x, u.bb_min.y));
@@ -176,6 +185,8 @@ void StaticiVPX::prepara(double p_cella) {
 	}
 	timbro.assign(urti.size(), 0);
 	giro = 0;
+	if (originale)
+		costruisci_originali();
 }
 
 // ------------------------------------------------------------------------------------------------ hit tests
@@ -492,6 +503,98 @@ double StaticiVPX::test_poligono(const Urto &u, const Vector3 &pos, const Vector
 }
 
 // ------------------------------------------------------------------------------------------------ ball test
+// The ORIGINAL VPX hit objects (vpx_originale/), built once in prepara() when MOTORE_VPX_ORIGINALE=1:
+// LineSeg, HitCircle, HitLineZ, HitPoint (collide.cpp), HitTriangle, Hit3DPoly (collideex.cpp). 3D lines stay ours
+// (we keep them already transformed, VPX builds them from the two ends).
+void StaticiVPX::costruisci_originali() {
+	if (mondo)
+		ponte_vpx::distruggi(mondo);
+	mondo = ponte_vpx::crea();
+	maniglia.assign(urti.size(), -1);
+	girati = 0;
+	degeneri = 0;
+	for (size_t k = 0; k < urti.size(); k++) {
+		const Urto &u = urti[k];
+		bool g = false;
+		int h = -1;
+		switch (u.forma) {
+			case LINEA: {
+				const float a[2] = {(float)u.v1.x, (float)u.v1.y}, z[2] = {(float)u.v2.x, (float)u.v2.y};
+				h = ponte_vpx::linea(mondo, a, z, (float)u.bb_min.z, (float)u.bb_max.z, u.tipo_obj, u.end_tol, p109);
+				break;
+			}
+			case CERCHIO: {
+				const float cc[2] = {(float)u.center.x, (float)u.center.y};
+				h = ponte_vpx::cerchio(mondo, cc, (float)u.radius, (float)u.bb_min.z, (float)u.bb_max.z, u.tipo_obj, p109);
+				break;
+			}
+			case LINEA_Z: {
+				const float xy[2] = {(float)u.center.x, (float)u.center.y};
+				h = ponte_vpx::linea_z(mondo, xy, (float)u.zlow, (float)u.zhigh, u.tipo_obj, p109);
+				break;
+			}
+			case PUNTO: {
+				const float p[3] = {(float)u.p.x, (float)u.p.y, (float)u.p.z};
+				h = ponte_vpx::punto(mondo, p, u.tipo_obj, p109);
+				break;
+			}
+			case TRIANGOLO: {
+				const float a[3] = {(float)u.tv[0].x, (float)u.tv[0].y, (float)u.tv[0].z};
+				const float b[3] = {(float)u.tv[1].x, (float)u.tv[1].y, (float)u.tv[1].z};
+				const float c[3] = {(float)u.tv[2].x, (float)u.tv[2].y, (float)u.tv[2].z};
+				const float n[3] = {(float)u.normal3.x, (float)u.normal3.y, (float)u.normal3.z};
+				h = ponte_vpx::triangolo(mondo, a, b, c, n, u.tipo_obj, p109, g);
+				if (h < 0) {
+					h = -2; // degenerate for VPX: VPX does not add it, so it is never tested
+					degeneri++;
+				}
+				break;
+			}
+			case POLIGONO: {
+				std::vector<float> xyz;
+				for (int i = 0; i < u.pts.size(); i++) {
+					xyz.push_back(u.pts[i].x); xyz.push_back(u.pts[i].y); xyz.push_back(u.pts[i].z);
+				}
+				const float n[3] = {(float)u.normal3.x, (float)u.normal3.y, (float)u.normal3.z};
+				h = ponte_vpx::poligono(mondo, xyz.data(), (int)u.pts.size(), n, u.tipo_obj, p109, g);
+				break;
+			}
+			default:
+				break;
+		}
+		if (g)
+			girati++;
+		maniglia[k] = h;
+	}
+}
+
+// true = done by the original VPX object (t and c filled); false = shape not covered, our code is used
+bool StaticiVPX::test_originale(int k, const Vector3 &pos, const Vector3 &vel, double radius, double dtime, Coll &c, double &t) const {
+	const int h = maniglia[k];
+	if (h == -1)
+		return false;
+	if (h == -2) {
+		t = -1.0;
+		return true;
+	}
+	ponte_vpx::Palla b{{(float)pos.x, (float)pos.y, (float)pos.z}, {(float)vel.x, (float)vel.y, (float)vel.z}, (float)radius};
+	ponte_vpx::Coll pc;
+	t = ponte_vpx::prova(mondo, h, b, (float)dtime, pc);
+	c.hitdistance = pc.hitdistance;
+	c.hitnormal = Vector3(pc.nx, pc.ny, pc.nz);
+	c.hit_org_normalvelocity = pc.hit_org_normalvelocity;
+	c.is_contact = pc.is_contact;
+	return true;
+}
+
+int StaticiVPX::originali_girati() const { return girati; }
+int StaticiVPX::originali_degeneri() const { return degeneri; }
+
+StaticiVPX::~StaticiVPX() {
+	if (mondo)
+		ponte_vpx::distruggi(mondo);
+}
+
 PackedFloat64Array StaticiVPX::prova(Vector3 pos, Vector3 vel, double radius, Vector3 bmin, Vector3 bmax, double hittime, bool registra) {
 	PackedFloat64Array out;
 	out.push_back(0.0);
@@ -521,7 +624,9 @@ PackedFloat64Array StaticiVPX::prova(Vector3 pos, Vector3 vel, double radius, Ve
 				conta++;
 				Coll c;
 				double t = -1.0;
-				switch (u.forma) {
+				if (originale && test_originale(k, pos, vel, radius, cur, c, t)) {
+					// done by the original VPX code
+				} else switch (u.forma) {
 					case LINEA: t = test_linea(u, pos, vel, radius, cur, c); break;
 					case CERCHIO: t = test_cerchio(u, pos, vel, radius, cur, c); break;
 					case LINEA_Z: t = test_linea_z(u.center, u.zlow, u.zhigh, pos, vel, radius, cur, c); break;
@@ -562,6 +667,8 @@ PackedFloat64Array StaticiVPX::prova(Vector3 pos, Vector3 vel, double radius, Ve
 }
 
 void StaticiVPX::_bind_methods() {
+	ClassDB::bind_method(D_METHOD("originali_girati"), &StaticiVPX::originali_girati);
+	ClassDB::bind_method(D_METHOD("originali_degeneri"), &StaticiVPX::originali_degeneri);
 	ClassDB::bind_method(D_METHOD("aggiungi_linea", "v1", "v2", "zl", "zh", "tipo_obj", "end_tol"), &StaticiVPX::aggiungi_linea);
 	ClassDB::bind_method(D_METHOD("aggiungi_cerchio", "c", "r", "zl", "zh", "tipo_obj"), &StaticiVPX::aggiungi_cerchio);
 	ClassDB::bind_method(D_METHOD("aggiungi_linea_z", "xy", "zl", "zh", "tipo_obj"), &StaticiVPX::aggiungi_linea_z);

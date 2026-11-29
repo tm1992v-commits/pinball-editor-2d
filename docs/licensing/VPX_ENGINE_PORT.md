@@ -98,6 +98,27 @@ time per game millisecond on the hardest shots: 2.41 -> 0.28 ms (ramps), 1.26 ->
 20 s automatic play in a window: 87 -> 175 FPS average, worst 1% 8 -> 41-46 FPS; no physics frame over 20 ms.
 Built today for Linux x86_64 (others: see `motore_cpp/SConstruct`).
 
+## Original VPX code compiled directly (2026-11-29)
+Since 2026-11-29 the native part does not only contain a translation: it **compiles the original VPX C++ files**
+(GPLv3+, copied unchanged) and calls their own hit tests. Folder `motore_cpp/vpx_originale/`:
+- `vpx/`: `src/physics/collide.cpp`, `collide.h`, `collideex.cpp`, `collideex.h`, `hitball.cpp`, `hitball.h`,
+  `physconst.h`, `src/math/math.cpp`, `math.h`, `vector.h`, `matrix.h`, `bbox.h`, `MeshUtils.h` - every file starts
+  with `// license:GPLv3+` and is identical to VPX master `aa9cd017b` (checked by git blob hash on 2026-11-29);
+  `vpx/core/def_fisica.h` is an extract of the GPL `src/core/def.h` (math helpers only, unchanged lines).
+- `collegamenti/`: **our own** small headers in place of VPX's `stdafx.h` (which pulls the whole program: Windows,
+  COM, player, renderer) and of the part classes. They declare only what the GPL files use. The VPX files without the
+  GPL line (`parts/Collection.h`, `physics/cabinet/NudgeHandler.h`, `input/PlungerHandler.h`, the generated COM
+  header…) are never opened or copied; the gate kinds use the numbers VPX writes in table data.
+- `ponte/`: our bridge. The VPX hit objects (LineSeg, HitCircle, HitLineZ, HitPoint, HitTriangle, Hit3DPoly) are
+  built once when the table is prepared and tested with their own `HitTest`. 3D wire lines stay in our translation.
+- `terze_parti/sse2neon.h` (MIT): used by VPX on ARM, compiled the same way here (Android, Raspberry).
+
+It is the default; `MOTORE_VPX_ORIGINALE=0` selects our previous translation. Bench on the pilot table, same shots
+recorded in VPX, translation → original code: 23 shots 3.9 → 3.1 mm average, long ramp shot 21 → 7 mm, spinner shots
+5.6 → 4.0 mm, plunger (0.2 mm) and targets (9.7 mm) unchanged; computing time unchanged (0.25 ms per game ms).
+All test suites pass. Libraries built for Linux x86_64, Windows x86_64 (MinGW) and Android arm64; Raspberry Pi
+(Linux arm64) still to build on the device. The GDScript fallback is still the translation.
+
 ## How we checked that it behaves like VPX
 1. **VPX as a black box.** Our local VPX fork (to be published with its source) has a measurement mode
    (`VPX_MISURA2D`, our own GPL code in `src/renderer/Export2D.cpp`): the real table plays scripted test shots and writes **numbers only** (ball position
