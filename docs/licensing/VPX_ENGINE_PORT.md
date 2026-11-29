@@ -23,10 +23,21 @@ files without that line stay under an older MAME-like licence that forbids comme
    of operations. It is **a derivative work of VPX** under GPL-3.0-or-later, not an independent rewrite, and it is
    credited as such (notice at the top of each file, `CREDITS.md`, `SOURCE_PROVENANCE.md`, the credits page of
    every exported game).
-3. Files without the GPL line were **not translated**. One case to declare: while porting the plunger, we read four
-   declarations in `src/input/PlungerHandler.h` (a file without the GPL line) to learn the default values used when
-   no analogue plunger is connected (rest position, no pull-back-and-retract). No code was taken from it: our plunger
-   uses the rest position, as `src/input/PlungerHandler.cpp` (GPL) does.
+3. Files without the GPL line were **not translated and are not used as a source**. One case to declare: while
+   porting the plunger, we first read four default values in `src/input/PlungerHandler.h` (a file without the GPL
+   line). On 2026-11-29 every one of them was **re-derived from GPL files or from our own design**, so nothing in our
+   plunger depends on that header any more (checked on our VPX base and on VPX master `aa9cd017b`):
+   - *position with no analogue plunger = 0* (so the plunger reads its rest position): `StepOneMillisecond()` in
+     `src/input/PlungerHandler.cpp` (GPL) resets the position to 0 every millisecond when no sensor is active, and
+     `GetPosition(restPos)` returns `lerp(restPos, 1, 0) = restPos`.
+   - *hit velocity with no analogue plunger = 0*: same file, `StepOneMillisecond()` resets the raw velocity to 0 and
+     `GetHitVelocity()` returns `0.f` when no sensor is active (used by `src/physics/hitplunger.cpp`, GPL, only when a
+     sensor exists).
+   - *no external plunger override*: our engine has no such input (design choice; `SetExternalPlunger()` in the GPL
+     `.cpp` is the only place it is switched on).
+   - *"pull back and retract" off*: in VPX this is a player option read from the settings; its default lives in a
+     file without the GPL line (`src/core/Settings_properties.inl`), which we do **not** use. Ours is off by our own
+     product decision (keyboard and touch launch behave like a plain spring plunger).
 
 | Our file (`addons/pinball_editor_2d/motore_vpx/`) | Translated from (all `// license:GPLv3+`) | What it does |
 |---|---|---|

@@ -715,7 +715,9 @@ class CancelloVPX extends UrtiVPX.Urto:
 
 # ================================================================================================================
 ## Molla di lancio (HitPlunger + PlungerMoverObject). Senza sensore analogico (tastiera / pulsante del telefono): la
-## posizione «meccanica» letta è quella di riposo, come in VPX quando non c'è un plunger vero collegato.
+## posizione «meccanica» letta è quella di riposo e la velocità d'urto è 0, come fa src/input/PlungerHandler.cpp (GPL)
+## quando non c'è un plunger vero collegato (StepOneMillisecond, GetPosition, GetHitVelocity). Nessun valore preso da
+## PlungerHandler.h (file senza riga GPL): vedi docs/licensing/VPX_ENGINE_PORT.md.
 class MollaVPX extends UrtiVPX.Urto:
 	const MASS := 30.0
 	const PLUNGERHEIGHT := 50.0
@@ -745,7 +747,7 @@ class MollaVPX extends UrtiVPX.Urto:
 	var retract_wait_loop := 0
 	var add_retract_motion := false
 	var retract_motion := false
-	var pull_back_and_retract := false  # opzione del giocatore in VPX (spenta di serie)
+	var pull_back_and_retract := false  # opzione del giocatore in VPX; spenta per scelta nostra (non dal file senza GPL)
 	# proprietà del pezzo
 	var speed_fire := 100.0
 	var speed_pull := 0.2
