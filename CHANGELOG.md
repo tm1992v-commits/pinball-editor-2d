@@ -3,6 +3,8 @@
 All notable changes to the official Pinball Editor 2D. Versions follow `MAJOR.MINOR.PATCH`.
 
 ## Unreleased (0.37-dev)
+- Native library built with **godot-cpp 10.0.0** (MIT, Godot 4.5 API): the rare crash at exit after the first
+  import on Godot 4.7 did not happen in 4 of 4 install tests (before about 1 in 4).
 - **Whole VPX engine in C++** (`MotoreVPX`): ball, flippers, plunger, spinners, gates, kickers, targets, triggers,
   bumpers, slingshots and the 1 ms cycle run in C++ with the original VPX classes (kd-tree search included); used
   only when every part of the table is supported, GDScript fallback otherwise (`MOTORE_VPX_MONDO=0`). Same results as

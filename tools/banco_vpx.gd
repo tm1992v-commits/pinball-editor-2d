@@ -34,8 +34,24 @@ func _ready() -> void:
 	var m_p := 1.0               # i tiri di misura di VPX usano palline di massa 1 (Export2D, modo misura)
 	var somma := 0.0
 	var n_tiri := 0
+	# 29/11: stesso orologio di VPX (modo misura, Export2D.cpp): i tiri sono giocati UNO DOPO L'ALTRO nella stessa partita,
+	# il primo a 4000 ms, poi ognuno dura «durata_ms» e c'è una pausa di 400 ms. Qui il motore avanza senza pallina fino
+	# all'inizio di ogni tiro, così pezzi e script hanno lo stesso tempo per tornare a riposo. SPENTO di serie (--con_pause):
+	# misura 29/11 su Ombra, media 3,4 mm senza pause, 4,2 mm con le pause (il tiro tiro:RightFlipper si stacca al ms 10):
+	# tra un tiro e l'altro in VPX succede qualcosa che qui non si rifà (lo script del tavolo gira sempre): da capire
+	var durate := {}
+	for t in mis.get("tiri", []):
+		durate[str(t.get("nome", ""))] = int(t.get("durata_ms", 1000))
+	var orologio_vpx := 4000
+	var pause := _arg("con_pause") != ""
 	for p in mis["prove"]:
 		var nome := str(p["nome"])
+		var inizio_vpx := orologio_vpx
+		orologio_vpx += durate.get(nome, 1000) + 1 + 400
+		if pause and solo == "":
+			f.palline.clear()
+			if inizio_vpx > f.tempo_ms:
+				f.avanza_ms(inizio_vpx - f.tempo_ms)
 		if solo != "" and not nome.contains(solo):
 			continue
 		if str(p.get("tipo", "")) == "paletta":

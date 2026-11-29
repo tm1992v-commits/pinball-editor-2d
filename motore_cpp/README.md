@@ -10,7 +10,8 @@ otherwise the engine stays in GDScript (with `StaticiVPX` for the hit tests). If
 missing, the plugin uses the GDScript version by itself (same physics, slower). Licence: GPL-3.0-or-later.
 
 ## Build
-Requirements: Python 3, SCons, a C++17 compiler; godot-cpp is downloaded by `./prendi_godot_cpp.sh`.
+Requirements: Python 3, SCons, a C++17 compiler; godot-cpp 10.0.0 (MIT) is downloaded by `./prendi_godot_cpp.sh` into
+`godot-cpp-10/` and built for the Godot 4.5 API (the plugin works on Godot 4.5 and newer).
 ```
 ./prendi_godot_cpp.sh
 scons platform=linux target=template_release                        # Linux x86_64

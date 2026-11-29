@@ -57,6 +57,6 @@ No source code was copied or translated into these files (checked 2026-11-26). T
 | `tools/classifica_licenze_vpx.py` | VPX | offline tool that reads a VPX checkout to classify licences (writes `../research/vpx_files_licences.csv`) |
 
 Other editors studied for ideas only: listed in `../research/VPX_RESEARCH.md`.
-| `motore_cpp/src/register_types.cpp`, `motore_cpp/SConstruct`, `addons/pinball_editor_2d/motore_vpx/pinball_vpx.gdextension` | godot-cpp (https://github.com/godotengine/godot-cpp, tag godot-4.5-stable) | build and registration of the native library; godot-cpp is MIT (Godot Engine contributors), downloaded at build time, not modified |
+| `motore_cpp/src/register_types.cpp`, `motore_cpp/SConstruct`, `addons/pinball_editor_2d/motore_vpx/pinball_vpx.gdextension` | godot-cpp (https://github.com/godotengine/godot-cpp, tag 10.0.0-stable, built for the Godot 4.5 API; before: godot-4.5-stable) | build and registration of the native library; godot-cpp is MIT (Godot Engine contributors), downloaded at build time, not modified |
 | `addons/pinball_editor_2d/plugin.gd` | VPX | our own code: the EditorPlugin only mentions the VPX engine in its description; no VPX code |
 | `addons/pinball_editor_2d/audio/music/neon_lab_gioco.ogg`, `tools/crea_musica_neon_lab.py` | our own (no external source) | example music of the "Neon Lab" table, composed and synthesised entirely by the script (no samples, no third-party material); music CC0-1.0, script GPL-3.0-or-later; rebuild with `python3 tools/crea_musica_neon_lab.py out.wav` |

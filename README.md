@@ -123,8 +123,8 @@ Honest list (details and status in [`docs/project/PROJECT_STATE.md`](docs/projec
 ### Known issues
 - With the native library, Godot 4.7.2 sometimes crashes **when quitting the very first import** of a brand-new
   project (about 1 time in 4 in our headless tests, after the import has finished). Nothing is lost: open the project
-  again and it works normally. Without the native library it does not happen. Under investigation (likely the
-  godot-cpp 4.5 bindings on Godot 4.7); a fix will come with a godot-cpp build for 4.7.
+  again and it works normally. Without the native library it does not happen. Since 0.37-dev the library is built
+  with godot-cpp 10.0.0 (Godot 4.5 API): 4 runs out of 4 of the install test without the problem; to be confirmed.
 - `tools/caccia_incastri.tscn` and `tools/sonda_difetti.tscn` need `--tavolo_file=` (their default table is not public).
 
 ## Where the project is going: ultra-realistic 2D pinball

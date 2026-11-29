@@ -4,6 +4,9 @@
 
 #include <godot_cpp/core/class_db.hpp>
 
+#include <algorithm>
+#include <vector>
+
 using namespace godot;
 
 namespace {

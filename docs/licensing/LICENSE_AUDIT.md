@@ -78,7 +78,7 @@ repository; C stays out until it is checked; D never enters.*
 | Example tables and template data | `addons/pinball_editor_2d/tavoli/` | GPL-3.0-or-later (program data) | A | original design |
 | Neon Lab music and its generator | `audio/music/neon_lab_gioco.ogg`, `tools/crea_musica_neon_lab.py` | CC0-1.0 / GPL-3.0-or-later | A | made entirely by our code, no samples |
 | Godot Engine 4.7.2 | runtime and editor | MIT + component licences | A | ship `LICENSES/Godot-*` with builds |
-| godot-cpp (tag godot-4.5-stable) | build of `motore_cpp/` | MIT | A | downloaded at build time, not modified |
+| godot-cpp (tag 10.0.0-stable, before godot-4.5-stable) | build of `motore_cpp/` | MIT | A | downloaded at build time, not modified |
 | Noto Sans/Serif Display | `interfaccia/font/` | OFL-1.1 | A | distributed as separate files, name not reused |
 | Freesound sounds (schafferdavid, NeatoEnt; 7 files) | `audio/effects/` | CC0-1.0 | A | credited anyway in `CREDITS.md` |
 | VPX physics files marked `// license:GPLv3+` (19 files: `collide`, `collideex`, `physconst`, `hitball`, `hitflipper`, `hitplunger`, `PhysicsEngine`, `gate`, `hittarget`, `kicker`, `plunger`, `spinner`, `kickerHitMesh`, `gateWireMesh`, `PlungerHandler.cpp`, …) | `motore_vpx/`, `motore_cpp/src/` | GPL-3.0-or-later (The Visual Pinball X developers) | B | keep VPX notice in every file, credits in every exported game, row in `SOURCE_PROVENANCE.md`, re-check the GPL line on VPX master **before** translating any new file; residual risk of the historical relicensing recorded in `../LICENSING.md` §3 (pending professional review) |

@@ -6,7 +6,12 @@
 #   scons platform=linux arch=arm64 target=template_release (Raspberry Pi 4/5 64-bit, on the Pi or with a cross compiler)
 # The library goes to ../addons/pinball_editor_2d/motore_vpx/bin/ (PINBALL_VPX_BIN changes it).
 import os
-env = SConscript("godot-cpp/SConstruct")
+# 2026-11-29: godot-cpp 10 (MIT, independent versioning, built for the Godot 4.5 API so the plugin keeps working on
+# Godot 4.5+); the previous godot-cpp 4.5 stays as fallback when godot-cpp-10/ is missing
+if os.path.isdir("godot-cpp-10"):
+    env = SConscript("godot-cpp-10/SConstruct", {"api_version": "4.5"})
+else:
+    env = SConscript("godot-cpp/SConstruct")
 env.Append(CPPPATH=["src/", "vpx_originale/ponte/"])
 sources = Glob("src/*.cpp")
 # 2026-11-29: ORIGINAL VPX physics files (GPLv3+, compiled unchanged) with our own replacement headers
