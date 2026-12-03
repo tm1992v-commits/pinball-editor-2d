@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 @tool
 ## IMPORTA IL TABELLONE (Pinball Editor 2D v0.34, 28/11/2026).
 ## Il tabellone in alto (punti, pallina, messaggi) può avere come sfondo un'immagine propria:

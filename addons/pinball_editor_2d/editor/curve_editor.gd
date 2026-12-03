@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 @tool
 ## Forme a punti del Pinball Editor 2D (v0.3, 24/11/2026), come le «drag point» di VPX/VPE (studio STUDIO_VPX_VPE.md):
 ##   "curvi"[i]  = il punto è CURVO (la linea passa morbida, curva di Catmull-Rom) oppure AD ANGOLO;

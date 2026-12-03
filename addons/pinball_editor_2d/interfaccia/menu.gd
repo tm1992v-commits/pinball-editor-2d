@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 @tool
 ## Qui solo colori, visuali, voci proprie del tavolo e testi (regole, missioni, crediti).
 ## Voci conservate dal menu precedente: visuale (tavolo intero / ravvicinata), telecamera sul lancio, forza delle luci,

@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 @tool
 ## GRAFICA DELLA CONQUISTA (Pinball Editor 2D v0.31, 25/11/2026 – Color Domination Pinball, generica).
 ## Disegna, SENZA toccare fisica e regole:

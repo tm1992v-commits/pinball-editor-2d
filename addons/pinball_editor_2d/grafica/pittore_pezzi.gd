@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 @tool
 ## PITTORE DEI PEZZI (Pinball Editor 2D v0.5, 24/11/2026). Un solo disegno per ogni pezzo, usato SIA dall'editor SIA
 ##
@@ -39,6 +40,14 @@ static var editor := false
 ## v0.34: pezzo «solo fisica»: la pallina lo sente, ma non si disegna (il suo aspetto è già nel fondo, es. grafica cotta).
 static func solo_fisica(e) -> bool:
 	return e is Dictionary and bool(e.get("solo_fisica", false))
+
+## G6-F: una porta di un tavolo con la GRAFICA COTTA non si disegna: la sua forma è già nel fondo importato (come tutti
+## i pezzi fissi, che per questo diventano «solo fisica»). Sui tavoli disegnati nell'editor, che non hanno
+## «grafica_cotta», le porte si disegnano come sempre. Una porta con un'immagine sua resta disegnata anche sul cotto.
+static func porta_visibile(e: Dictionary, desc: Dictionary) -> bool:
+	if not bool(desc.get("grafica_cotta", false)):
+		return true
+	return e.has("immagine") or e.has("cotto")
 
 ## Contorno tratteggiato di un pezzo «solo fisica» (solo editor): si vede dove sta la fisica sopra il fondo.
 static func contorno_fisica(ci: CanvasItem, chiave: String, e: Dictionary, desc: Dictionary) -> void:
@@ -84,23 +93,38 @@ static func texture(desc: Dictionary, nome: String) -> Texture2D:
 	var lib = desc.get("immagini", {})
 	if not lib is Dictionary or not lib.has(nome):
 		return null
+	# 0.37 (MEM-001): nel gioco le immagini possono essere già PNG binari (compatta_immagini), non testo base64
+	var dati = lib[nome]
+	var lung: int = dati.size() if dati is PackedByteArray else str(dati).length()
+	# 0.37 (02/12, PERF-006): PRIMA la memoria. Prima si chiedeva al disco (ResourceLoader.exists) a ogni disegno di
+	# ogni pezzo: sul tavolo pilota ~1 ms per fotogramma sul PC, ~8 sul telefono.
+	var c = _cache.get(nome)
+	if c is Array and int(c[0]) == lung:
+		return c[1]
 	# v0.22: nel PROGETTO GODOT esportato le immagini stanno anche come file PNG in res://gioco/immagini/:
 	# se ci sono si usano quelle (si possono ridipingere e sostituire da Godot senza toccare il tavolo)
 	var file := "res://gioco/immagini/%s.png" % nome
 	if ResourceLoader.exists(file):
 		var tf = load(file)
 		if tf is Texture2D:
+			_cache[nome] = [lung, tf]
 			return tf
-	var dati: String = lib[nome]
-	var c = _cache.get(nome)
-	if c is Array and int(c[0]) == dati.length():
-		return c[1]
 	var img := Image.new()
-	if img.load_png_from_buffer(Marshalls.base64_to_raw(dati)) != OK:
+	if img.load_png_from_buffer(dati if dati is PackedByteArray else Marshalls.base64_to_raw(str(dati))) != OK:
 		return null
 	var t := ImageTexture.create_from_image(img)
-	_cache[nome] = [dati.length(), t]
+	_cache[nome] = [lung, t]
 	return t
+
+## 0.37 (02/12, MEM-001): nel GIOCO (non nell'editor, che salva il tavolo) le immagini del tavolo passano da testo base64
+## a PNG binari: Godot tiene ogni carattere di testo in 4 byte, quindi 13 milioni di caratteri = ~52 MB; i PNG ~10 MB.
+static func compatta_immagini(desc: Dictionary) -> void:
+	var lib = desc.get("immagini")
+	if not lib is Dictionary:
+		return
+	for k in lib.keys():
+		if lib[k] is String:
+			lib[k] = Marshalls.base64_to_raw(lib[k])
 
 ## Prepara un file d'immagine (PNG, JPG, WEBP) per il tavolo: ridotto a max `lato` px, in PNG base64. "" = errore.
 static func importa(percorso: String, lato := 1024) -> String:

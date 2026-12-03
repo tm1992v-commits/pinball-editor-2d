@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 @tool
 ## intersection & multi-level system», analisi in STUDIO_INCROCI.md). Regola: L'AUTOMATICO PROPONE, IL PROGETTISTA DECIDE.
 ##

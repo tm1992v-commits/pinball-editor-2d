@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 @tool
 ## MOTORE FISICO DI VISUAL PINBALL X riscritto in GDScript (Pinball Editor 2D 0.36-dev, 28/11/2026, D-031).
 ##
@@ -56,6 +57,15 @@ var nativo = null
 var _nat_urti: Array = []               # forme fisse provate in C++ (indice = posto in StaticiVPX)
 var _nat_conta := 0
 var regole_pezzi := {}                  # "hit:sensore" → regole dello script (ScriptVPX)
+## G6-F: stati che le REGOLE dello script hanno scritto nel motore (nome VPX minuscolo → collisione accesa). Le regole
+## girano dentro il passo fisico e cambiano la collisione vera (anche nel mondo C++), quindi il gioco non lo sa: chi ci sta
+## sopra (TavoloVPX) legge questo elenco a ogni fotogramma e allinea il proprio stato (solidi, porte) senza riscrivere.
+var scritture := {}
+## G6 (a-2, 03/12/2026): ritorni delle regole a tempo («per_ms»): [ms di scadenza, pezzo, valore da rimettere]. Si contano
+## sul tempo della FISICA (tempo_ms), non con timer di Godot: il passo è 1 ms e il mondo C++ viene avanzato a pezzi fino
+## alla prima scadenza, così il ritorno arriva al millisecondo giusto anche con il motore nativo.
+var _ritorni: Array = []
+var oggetti_statici := 0               # 0.37: quante forme fisse aveva il tavolo (anche dopo averle liberate)
 var _per_parte := {}                    # nome del pezzo (minuscolo) → oggetti d'urto statici
 var limiti_velocita: Array = []         # regole dello script del tavolo (ScriptVPX): {"max", "ogni_ms"}
 var _bb := PackedFloat32Array()         # riquadri degli oggetti, 6 numeri ciascuno (più veloce da controllare)
@@ -92,12 +102,92 @@ func evento(tipo: String, parte: String, palla) -> void:
 		if tipo in ["entra", "esce", "colpito"] and regole_pezzi.has(q):
 			# lo script del tavolo gira subito, dentro il passo fisico (come gli eventi di VPX)
 			for r in regole_pezzi[q]:
-				if r["cosa"] == "solido":
-					solido(r["pezzo"], r["valore"])
-				else:
-					var g = pezzo(r["pezzo"])
-					if g and g.has_method("apri"):
-						g.apri(r["valore"])
+				match str(r["cosa"]):
+					"solido":
+						_solido_regola(str(r["pezzo"]), bool(r["valore"]))
+						_ritorna(r, not bool(r["valore"]))
+					"bersaglio":
+						# «IsDropped» di un bersaglio: si abbassa come in VPX (HitTarget::put_IsDropped): non è solo la
+						# collisione spenta, il bersaglio scende e smette di fermare la pallina (BersagliVPX)
+						var bz = bersaglio(r["pezzo"])
+						if bz:
+							bz.imposta_giu(bool(r["valore"]))
+							_ritorna(r, not bool(r["valore"]))
+					_:
+						var g = pezzo(r["pezzo"])
+						if g and g.has_method("apri"):
+							g.apri(r["valore"])
+
+## G6 (a-2): programma il ritorno di una regola a tempo («per_ms») sul tempo della FISICA, senza timer di Godot.
+func _ritorna(r: Dictionary, valore: bool) -> void:
+	var d := int(r.get("per_ms", 0))
+	if d > 0:
+		_ritorni.append([tempo_ms + d, str(r["cosa"]), str(r["pezzo"]), valore])
+
+## G6 (a-2): regole dello script con una DURATA, ricavate da ScriptVPX.analizza → «stati_pezzi» (solo quelle che partono da
+## un colpo: NOME_Hit/_UnHit). Stessa forma di «regole_pezzi», più «per_ms». Da chiamare dopo prepara(), come
+## imposta_regole_pezzi. Le regole già presenti (le 3 di sempre) non si toccano: si aggiunge solo ciò che manca.
+func imposta_stati_pezzi(lista: Array) -> void:
+	for e in lista:
+		if not e is Dictionary or str(e.get("aggancio", "")) != "colpo":
+			continue
+		var cosa := str(e.get("cosa", ""))
+		if not cosa in ["solido", "abbassato"] or str(e.get("da_pezzo", "")) == "":
+			continue
+		if cosa == "abbassato" and int(e.get("per_ms", 0)) <= 0:
+			continue        # «IsDropped» senza il rialzo riconosciuto: mezza regola, non si aggancia (B4)
+		if bool(e.get("condizione", false)):
+			continue        # cambio dentro un If/Select/For: il «se» non si legge, non si aggancia
+		var v := bool(e.get("valore", true))
+		# un bersaglio che si abbassa usa la sua discesa vera (BersagliVPX); un muro o una rampa accende/spegne la collisione
+		var come := "solido"
+		if cosa == "abbassato" and bersaglio(str(e.get("vpx", ""))) != null:
+			come = "bersaglio"
+		var r := {"quando": str(e.get("quando", "hit")), "da": str(e["da_pezzo"]), "pezzo": str(e.get("vpx", "")),
+			"cosa": come, "valore": (v if come == "bersaglio" or cosa == "solido" else not v), "per_ms": int(e.get("per_ms", 0))}
+		var k: String = str(r["quando"]) + ":" + str(r["da"]).to_lower()
+		var c_e := false
+		for x in regole_pezzi.get(k, []):
+			if str(x.get("pezzo", "")).to_lower() == str(r["pezzo"]).to_lower() and str(x.get("cosa", "")) == "solido" \
+					and bool(x.get("valore", false)) == bool(r["valore"]):
+				c_e = true
+				# se la regola di sempre non aveva la durata e questa la porta, la durata si aggiunge (non si tocca il resto)
+				if int(x.get("per_ms", 0)) == 0 and int(r["per_ms"]) > 0:
+					x["per_ms"] = int(r["per_ms"])
+				break
+		if c_e:
+			continue
+		if not regole_pezzi.has(k):
+			regole_pezzi[k] = []
+		regole_pezzi[k].append(r)
+
+## Ritorni delle regole a tempo scaduti (chiamata a ogni millisecondo di fisica).
+func _ritorni_passo() -> void:
+	var i := _ritorni.size() - 1
+	while i >= 0:
+		if tempo_ms >= int(_ritorni[i][0]):
+			if str(_ritorni[i][1]) == "bersaglio":
+				var bz = bersaglio(str(_ritorni[i][2]))
+				if bz:
+					bz.imposta_giu(bool(_ritorni[i][3]))
+			else:
+				_solido_regola(str(_ritorni[i][2]), bool(_ritorni[i][3]))
+			_ritorni.remove_at(i)
+		i -= 1
+
+## G6-F: la collisione cambiata da una REGOLA dello script. È la stessa `solido` di «PEZZO.Collidable = v», ma qui si
+## annota anche cosa è cambiato: le regole girano dentro la fisica, e il gioco (TavoloVPX) deve poter sapere lo stato
+## vero del pezzo senza riscriverlo nel motore. L'elenco si svuota quando il gioco l'ha letto.
+func _solido_regola(nome: String, v: bool) -> void:
+	solido(nome, v)
+	scritture[nome.to_lower()] = v
+
+## Millisecondi al prossimo ritorno (grande se non ce ne sono): serve al mondo C++ per avanzare a pezzi.
+func _prossimo_ritorno() -> int:
+	var m := 1 << 30
+	for r in _ritorni:
+		m = mini(m, int(r[0]))
+	return m
 
 ## Regole dello script (ScriptVPX.analizza → «regole_pezzi»): da chiamare dopo prepara()
 func imposta_regole_pezzi(lista: Array) -> void:
@@ -290,6 +380,7 @@ func avanza_ms(n := 1) -> void:
 		_avanza_mondo(n)
 		return
 	for _i in n:
+		_ritorni_passo()          # G6 (a-2): regole a tempo scadute (tempo della fisica, non di Godot)
 		# timer del tavolo: in VPX scattano all'inizio del passo, prima di velocità e urti (FireTimers)
 		for lv in limiti_velocita:
 			if (tempo_ms + 1) % int(lv["ogni_ms"]) == 0:
@@ -667,14 +758,13 @@ func _prepara_mondo() -> bool:
 		_leggi_mobile(mv, id)
 	mondo.prepara()
 	mondo.imposta_eventi(_evento_mondo)
-	# le forme fisse ora sono nel mondo: nessuna prova in GDScript né in StaticiVPX
+	# le forme fisse ora sono nel mondo: nessuna prova in GDScript né in StaticiVPX.
+	# 0.37 (02/12, MEM-001): le copie GDScript delle forme fisse (decine di migliaia di oggetti: ~100 MB sul tavolo pilota)
+	# non servono più: il mondo C++ ha le sue, «solido()» usa le parti del mondo. Restano bersagli, buche e pezzi mobili.
+	oggetti_statici = urti.size()
+	urti = []
 	_per_parte = {}
-	for u in urti:
-		if u.parte != "":
-			var kp: String = u.parte.to_lower()
-			if not _per_parte.has(kp):
-				_per_parte[kp] = []
-			_per_parte[kp].append(u)
+	_id_statico = {}
 	return true
 
 ## evento dal codice VPX (dentro il passo, come in VPX): diventa l'evento del gioco con il nome del pezzo
@@ -870,6 +960,18 @@ func _spingi_mobile(mv, id: int) -> void:
 		mondo.scrivi_mobile(id, PackedFloat32Array(st))
 
 func _avanza_mondo(n: int) -> void:
+	# G6 (a-2): il mondo C++ avanza a blocchi; se c'è una regola a tempo in attesa si spezza il blocco alla scadenza,
+	# così il ritorno arriva al millisecondo giusto (come nel motore GDScript)
+	var fatto := 0
+	while fatto < n:
+		var quanti := n - fatto
+		if not _ritorni.is_empty():
+			quanti = mini(quanti, maxi(1, _prossimo_ritorno() - tempo_ms))
+		_avanza_mondo_ms(quanti)
+		fatto += quanti
+		_ritorni_passo()
+
+func _avanza_mondo_ms(n: int) -> void:
 	if not _limiti_inviati:
 		_limiti_inviati = true
 		for lv in limiti_velocita:

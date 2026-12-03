@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 @tool
 ## PINBALL EDITOR 2D – finestra principale (v0.1, 23/11/2026).
 ## Barra in alto (Nuovo, Apri, Salva, Salva con nome, Annulla, Ripristina, SEMPLICE/PRO, GIOCA, CONTROLLA) · a sinistra
@@ -265,6 +266,23 @@ func _costruisci() -> void:
 	barra.add_child(esp)
 	var gioca := _bottone(barra, "▶  GIOCA", _gioca, "Prova il tavolo con il motore vero (non cambia il progetto)")
 	gioca.add_theme_color_override("font_color", Color(0.5, 1.0, 0.5))
+	# 01/12: GIOCA in modo debug (motore della pallina, FPS, fisica a schermo; tasti F6/F8/F11)
+	_cb_debug = CheckButton.new()
+	_cb_debug.text = "🐞 Debug"
+	_cb_debug.tooltip_text = "GIOCA con le informazioni di prova a schermo: quale motore muove la pallina (editor o VPX), FPS, tempo della fisica. Tasti: F6 nuova pallina, F8 multiball, F11 nuova partita"
+	_cb_debug.focus_mode = Control.FOCUS_NONE
+	barra.add_child(_cb_debug)
+	# tutti i tavoli. VPX = fisica di Visual Pinball X (codice originale in C++); per i tavoli disegnati nell'editor
+	# arriverà col convertitore (per ora la voce VPX è grigia e lo spiega).
+	_ob_motore = OptionButton.new()
+	_ob_motore.add_item("⚙ Motore: Godot (editor)", 0)
+	_ob_motore.add_item("⚙ Motore: VPX", 1)
+	_ob_motore.focus_mode = Control.FOCUS_NONE
+	_ob_motore.item_selected.connect(func(i):
+		var r: Dictionary = progetto.esegui({"comando": "imposta_tavolo", "campo": "motore_fisico", "valore": "vpx" if i == 1 else ""})
+		_avviso(r["messaggio"])
+		_aggiorna_motore())
+	barra.add_child(_ob_motore)
 	_b_controlla = _bottone(barra, "✔  CONTROLLA", _controlla, "Cerca varchi pericolosi e palline incastrate")
 	# v0.25: «Sistema tu» (allarga da solo i varchi pericolosi) e anteprima telefono
 	_bottone(barra, "🔧 Sistema tu", _sistema_tu, "Allarga da solo gli spazi pericolosi tra i pezzi (dove la pallina si incastra). Un solo «annulla».")
@@ -841,17 +859,19 @@ func _pannello_menu() -> void:
 	_bottone(_pannello, "Chiudi", func(): _apri_menu(false), "Torna alle proprietà del tavolo")
 
 # ================================================================ REGIA: luci che seguono il gioco e suoni (v0.11)
-func _sezione_luce(id: String, e: Dictionary) -> void:
+## 0.37 (01/12, catalogo B2): la stessa sezione serve anche alle immagini sul piano (pre = "mostra_"): l'immagine si
+## vede quando la regola «accenderebbe» una luce (0 nascosta, 1 visibile, 2 lampeggia).
+func _sezione_luce(id: String, e: Dictionary, pre := "luce_") -> void:
 	_pannello.add_child(HSeparator.new())
-	_titolo_pannello("COSA FA LA LUCE IN GIOCO")
-	var modo := str(e.get("luce_modo", ""))
+	_titolo_pannello("COSA FA LA LUCE IN GIOCO" if pre == "luce_" else "QUANDO SI VEDE IN GIOCO")
+	var modo := str(e.get(pre + "modo", ""))
 	var ob := OptionButton.new()
 	var chiavi: Array = RegiaDati.MODI_LUCE.keys()
 	for i in chiavi.size():
-		ob.add_item(RegiaDati.MODI_LUCE[chiavi[i]])
+		ob.add_item("sempre visibile" if pre != "luce_" and chiavi[i] == "" else RegiaDati.MODI_LUCE[chiavi[i]])
 		if chiavi[i] == modo:
 			ob.select(i)
-	ob.item_selected.connect(func(i): _imposta("luce_modo", chiavi[i], true))
+	ob.item_selected.connect(func(i): _imposta(pre + "modo", chiavi[i], true))
 	_pannello.add_child(ob)
 	var voci: Array = []
 	var valori: Array = []
@@ -879,27 +899,27 @@ func _sezione_luce(id: String, e: Dictionary) -> void:
 		var ob2 := OptionButton.new()
 		for i in voci.size():
 			ob2.add_item(str(voci[i]))
-			if str(valori[i]) == str(e.get("luce_rif", "")):
+			if str(valori[i]) == str(e.get(pre + "rif", "")):
 				ob2.select(i)
-		if str(e.get("luce_rif", "")) == "" and modo != "missione_in_corso" and not valori.is_empty():
-			_imposta.call_deferred("luce_rif", valori[0])
-		ob2.item_selected.connect(func(i): _imposta("luce_rif", valori[i]))
+		if str(e.get(pre + "rif", "")) == "" and modo != "missione_in_corso" and not valori.is_empty():
+			_imposta.call_deferred(pre + "rif", valori[0])
+		ob2.item_selected.connect(func(i): _imposta(pre + "rif", valori[i]))
 		_pannello.add_child(ob2)
 	if modo in ["bonus_x", "punti_x", "lock"]:
 		_etichetta({"bonus_x": "Accesa dal bonus ×…", "punti_x": "Accesa dai punti ×…", "lock": "Accesa con almeno… palline bloccate"}[modo])
-		var sx := _numero(_pannello, float(e.get("luce_parte", 2 if modo != "lock" else 1)), 1, 20, 1)
-		sx.value_changed.connect(func(v): _imposta("luce_parte", int(v)))
+		var sx := _numero(_pannello, float(e.get(pre + "parte", 2 if modo != "lock" else 1)), 1, 20, 1)
+		sx.value_changed.connect(func(v): _imposta(pre + "parte", int(v)))
 	if modo == "energia":
 		_etichetta("Accesa se restano almeno… luci di energia")
-		var se := _numero(_pannello, float(e.get("luce_parte", 1)), 1, 20, 1)
-		se.value_changed.connect(func(v): _imposta("luce_parte", int(v)))
+		var se := _numero(_pannello, float(e.get(pre + "parte", 1)), 1, 20, 1)
+		se.value_changed.connect(func(v): _imposta(pre + "parte", int(v)))
 	if modo == "progresso":
 		_etichetta("Questa luce è la numero… (della barra)")
-		var s1 := _numero(_pannello, float(e.get("luce_parte", 1)), 1, 20, 1)
-		s1.value_changed.connect(func(v): _imposta("luce_parte", int(v)))
+		var s1 := _numero(_pannello, float(e.get(pre + "parte", 1)), 1, 20, 1)
+		s1.value_changed.connect(func(v): _imposta(pre + "parte", int(v)))
 		_etichetta("…su quante luci in tutto")
-		var s2 := _numero(_pannello, float(e.get("luce_su", 3)), 1, 20, 1)
-		s2.value_changed.connect(func(v): _imposta("luce_su", int(v)))
+		var s2 := _numero(_pannello, float(e.get(pre + "su", 3)), 1, 20, 1)
+		s2.value_changed.connect(func(v): _imposta(pre + "su", int(v)))
 	if modo in ["tiro", "missione_in_corso", "missione_fatta", "progresso", "missione_pronta"] and progetto.desc.get("missioni", []).is_empty():
 		_etichetta("(servono delle missioni: scheda Missioni)")
 
@@ -1442,6 +1462,17 @@ func _azioni_pezzi(dove: String, a: Dictionary) -> void:
 	if not lame.is_empty():
 		_scelta_m("Muovi il deviatore", dove + ".lama", ["(nessuno)"] + lame, [""] + lame, str(a.get("lama", "")), false)
 		_scelta_m("…verso", dove + ".lama_verso", ["l'altro lato", "posizione A", "posizione B"], ["alterna", "a", "b"], str(a.get("lama_verso", "alterna")), false)
+	# G6 (a-6, 03/12): rendi solido / attraversabile un pezzo (muri, rampe, porte), con durata facoltativa.
+	# Stessa strada dei comandi: `missione_imposta` con campo «<dove>.solido_pezzo» (vale anche da console).
+	var solidi_n: Array = []
+	for k in ["muri", "rampe", "porte"]:
+		for e in progetto.desc.get(k, []):
+			if e is Dictionary and str(e.get("id", "")) != "" and not str(e.get("id", "")) in solidi_n:
+				solidi_n.append(str(e["id"]))
+	if not solidi_n.is_empty():
+		_scelta_m("Rendi solido/attraversabile", dove + ".solido_pezzo", ["(nessuno)"] + solidi_n, [""] + solidi_n, str(a.get("solido_pezzo", "")), false)
+		_scelta_m("…come", dove + ".solido_acceso", ["solido", "attraversabile"], [true, false], a.get("solido_acceso", true), false)
+		_num_m("…per (ms, 0 = per sempre)", dove + ".solido_ms", float(a.get("solido_ms", 0)), 0.0, 60000.0, 50.0)
 	# v0.17: spettacolo di luce
 	var sp_n: Array = _nomi_spettacoli()
 	_scelta_m("Spettacolo di luce", dove + ".spettacolo", ["(nessuno)"] + sp_n, [""] + sp_n, str(a.get("spettacolo", "")), false)
@@ -1869,6 +1900,8 @@ func _aggiorna_pannello() -> void:
 		_bottone(rpn, "Tutti ad angolo", func(): _comando({"comando": "punto", "id": id, "indice": -1, "curvo": false}), "Nastro a spigoli")
 	if chiave == "inserti":
 		_sezione_luce(id, e)
+	if chiave == "decorazioni":
+		_sezione_luce(id, e, "mostra_")
 	if chiave == "muri":
 		_sezione_varco()
 	if chiave in ["rampe", "nastri"] and not e.has("da_nastro"):
@@ -2216,14 +2249,7 @@ func _pannello_tavolo() -> void:
 	ob_l2.selected = 1 if str(progetto.desc.get("lingua", "it")) == "en" else 0
 	ob_l2.item_selected.connect(func(i): _avviso(progetto.esegui({"comando": "imposta_tavolo", "campo": "lingua", "valore": ["it", "en"][i]})["messaggio"]))
 	_pannello.add_child(ob_l2)
-	# 0.36 (29/11): motore della pallina per i tavoli importati da VPX
-	if TavoloVPX.adatto(progetto.desc):
-		var cmv := CheckButton.new()
-		cmv.text = "Fisica di VPX (come il tavolo originale)"
-		cmv.tooltip_text = "La pallina si muove con la fisica di Visual Pinball X riscritta in Godot, costruita dalla cottura del tavolo. Spento: il motore dell'editor"
-		cmv.button_pressed = str(progetto.desc.get("motore_fisico", "")) == "vpx"
-		cmv.toggled.connect(func(v): _avviso(progetto.esegui({"comando": "imposta_tavolo", "campo": "motore_fisico", "valore": "vpx" if v else ""})["messaggio"]))
-		_pannello.add_child(cmv)
+	# (01/12: la scelta del motore della pallina è nella barra in alto, «⚙ Motore», per tutti i tavoli)
 	_pannello.add_child(HSeparator.new())
 	_titolo_pannello("ASPETTO DEL TAVOLO")
 	var ob := OptionButton.new()
@@ -2903,6 +2929,19 @@ func _file_prova() -> String:
 	DirAccess.make_dir_recursive_absolute(dir)
 	return dir.path_join("prova.tavolo")
 
+var _cb_debug: CheckButton
+var _ob_motore: OptionButton
+
+## Mostra nella barra il motore scelto dal tavolo; VPX grigio se il tavolo non ha (ancora) i dati del motore VPX.
+func _aggiorna_motore() -> void:
+	if _ob_motore == null:
+		return
+	var adatto := TavoloVPX.adatto(progetto.desc)
+	_ob_motore.set_item_disabled(1, not adatto)
+	_ob_motore.select(1 if adatto and str(progetto.desc.get("motore_fisico", "")) == "vpx" else 0)
+	_ob_motore.tooltip_text = ("Motore che muove la pallina in GIOCA e nel gioco esportato. Godot = motore dell'editor; VPX = fisica di Visual Pinball X (codice originale, in C++ dove possibile). Con «🐞 Debug» acceso vedi in partita quale motore gira." if adatto
+		else "Motore che muove la pallina: questo tavolo usa il motore dell'editor (Godot). VPX per ora c'è solo per i tavoli importati da VPX; per i tavoli disegnati nell'editor arriverà col convertitore.")
+
 func _gioca() -> void:
 	vista.chiudi_disegno()
 	var f := _file_prova()
@@ -2910,6 +2949,8 @@ func _gioca() -> void:
 		_avviso("Non riesco a preparare la prova")
 		return
 	var args := ["--path", ProjectSettings.globalize_path("res://"), "res://addons/pinball_editor_2d/scenes/main.tscn", "--", "--tavolo_file=" + f, "--finestra"]
+	if _cb_debug and _cb_debug.button_pressed:
+		args.append("--debug")
 	var pid := OS.create_process(OS.get_executable_path(), args)
 	_avviso("GIOCA: si apre la finestra del gioco. Invio = start, Z/M o frecce = palette, Spazio = lancio, Esc = menu. Chiudi la finestra per tornare qui." if pid > 0 else "Non riesco ad avviare il gioco")
 
@@ -3454,6 +3495,7 @@ func _su_cambiato() -> void:
 	_aggiorna_tutto()
 
 func _aggiorna_tutto() -> void:
+	_aggiorna_motore()
 	_b_annulla.disabled = not progetto.si_puo_annullare()
 	_b_ripristina.disabled = not progetto.si_puo_ripristinare()
 	var nome := progetto.cartella.get_file() if progetto.cartella != "" else "(non salvato)"

@@ -236,3 +236,42 @@ Sessions before 2026-11-26 are summarised by version in `CHANGELOG.md` (0.1 → 
   average 3.4 mm (23 shots), plunger 0.2 mm; speed 0.012 ms per ms, peak 1.3 ms per 16 ms frame (before 0.18 / 6.9).
 - **Commits:** local only (no push).
 
+
+## Session 2026-12-01 – lights on the VPX light engine, research saved
+- **Goal:** owner's decisions of the day; point D (lights).
+- **Owner decisions:** table scripts are never executed (no VBScript, no libwinevbs in the game): the plugin analyses
+  a script, recognises what it does and maps it to our own function (GDScript or C++, whichever is faster); ready-made
+  blocks for table rules and lights, so that a user builds a 2D pinball without programming. Lights keep the baked
+  insert images (1.2 MB for the pilot table inside the game) + `LuciVPX` + Godot glow. Ask the owner before any game
+  export. Full licence audit of this project (like the VPX audit) before the next publication.
+- **Done:** research of 2026-11-30 saved in `docs/roadmap/` (scripts and blocks; assets and licences) with a check of
+  its section 1.4 (exported VPX-engine tables depend on absolute bake folders: confirmed by code reading); light data
+  of each VPX light stored inside the table (`luce_vpx`, `ImportaCottura.luci_vpx`); light director drives them with
+  `LuciVPX`; glow from VPX Falloff and Color; tool `tools/aggiungi_luci_vpx.gd`; 2 new editor tests; 4 files added to
+  `SOURCE_PROVENANCE.md`.
+- **Tests:** editor 390, engine 65, blocks 144, package 9, acceptance 248, licences 5: all green.
+- **Also done (evening):** VPX engine data (compressed) and recognised script rules stored inside the table, so an exported table keeps the VPX engine without the bake folders (checked with the folders removed); GIOCA "Debug" switch with an on-screen panel. Owner: the VPX engine must also work for tables drawn in the editor (planned next, needs the go-ahead).
+- **Open:** native library with `LuciVPX` only for Linux (Windows/Android to rebuild); 85 large ambient lights not
+  taken as inserts; phone test (owner's OK needed); light effects request; export defect of section 1.4.
+- **Also done (night):** lights of imported tables drawn by Godot: one light mask per light (shape, centre, falloff
+  from the table's light data; our own falloff law) packed in one atlas <= 2048 px stored in the table, one shared
+  additive shader that lights and tints the playfield (fewer draw calls than baked lights); light colour from VPX;
+  large lights (backwall, flashers) and flash calls of the table script; general illumination (GI) as real lights
+  (off without a ball, in attract and tilt; effects); luminous flashers shown by the script as large lights.
+- **Owner decision (night): nothing of the original table may be missing.** New plan
+  (`SCALETTA_ESPORTAZIONE_COMPLETA` in the private workspace, summarised in NEXT_SESSION): 0 GI real lights (done) →
+  1 census of the original table at every import (done: `editor/censimento_vpx.gd`, `tools/censimento.gd`; pilot
+  table 17 parts missing, a table with mission parts 88 hidden parts) → 2 full layered bake in the VPX export (parts
+  shown/hidden, moved, image-swapped by the script, also invisible at start; reference photos) → 3 complete import →
+  4 automatic comparison with VPX photos → 5 magnets in the VPX engine → 6 script functions → 7 phone → 8 one-click
+  import → 9 guide → 10 licence audit → 11 publication.
+
+## 2026-12-02 (scheduled run 03:21, owner absent) – PERF-007 first half, MEM-002, LANE-001
+- PERF-007a: light direction rules computed once per distinct rule; one native call for all VPX lights; floor lights redone only
+  when something changed. PC, pilot table: 2.25 → 1.3 ms per update. Checked with `--verifica_luci` (0 differences in 2394 updates).
+- MEM-002: VPX engine data stored in blocks (table format 2, old format still read, tool `tools/converti_motore_vpx`); no Godot wall
+  bodies when VPX moves the balls. Steady 101 → 90 MB, peak since start 390 → 224 MB.
+- LANE-001: cause shown with `tools/caccia_corsia`: the next queued ball was born on the plunger right after the launch, 34 of 176
+  births within 2.5 radii of another ball; now it waits for a free lane (0 of 144). Branches `regia-luci-perf007`, `memoria-avvio-mem002`,
+  `corsia-lane001`, tags `prima-regia-luci-…`, `prima-memoria-avvio-…`, `prima-corsia-lane001-…`.
+

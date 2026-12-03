@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 // Pinball Editor 2D - registration of the native part of the rewritten VPX physics (GDExtension). GPLv3+.
 #include <gdextension_interface.h>
 
@@ -7,6 +8,7 @@
 
 #include "statici_vpx.h"
 #include "motore_vpx.h"
+#include "luci_godot.h"
 
 using namespace godot;
 
@@ -15,6 +17,7 @@ static void inizializza(ModuleInitializationLevel p_level) {
 		return;
 	GDREGISTER_CLASS(StaticiVPX);
 	GDREGISTER_CLASS(MotoreVPX);
+	GDREGISTER_CLASS(LuciVPX);
 }
 
 static void chiudi(ModuleInitializationLevel p_level) {

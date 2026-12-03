@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 @tool
 ## SCHEMA DELLE DIPENDENZE delle missioni (Pinball Editor 2D v0.18.3, brief §6): una casella per missione, in colonne
 ## (prima quelle che partono da sole, poi quelle che aspettano una missione), frecce «si sblocca dopo». Le modalità

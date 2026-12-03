@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 @tool
 ## TAVOLO COL MOTORE VPX (Pinball Editor 2D 0.36-dev, 29/11/2026, D-031): lo stesso gioco di TavoloFisico (regole,
 ## luci, punteggi, disegno, comandi), ma le palline le muove la fisica di VPX riscritta in GDScript (motore_vpx/),
@@ -28,10 +29,30 @@ var _tenute_vpx := {}                # BucaVPX -> secondi prima del calcio
 var _molla = null                    # PezziVPX.MollaVPX della corsia di lancio
 var _tirata := false
 var _calci := {}                     # buca VPX (minuscolo) -> [angolo, forza, inclinazione] dallo script del tavolo
+var _vpx_di_id := {}                 # id del pezzo nell'editor -> nome VPX (minuscolo): serve a imposta_solido
+## R6 (04/12/2026): ritorni fra buche con il motore VPX: la pallina è DISTRUTTA (Kicker::DestroyBall di VPX) e dopo il
+## tempo dei timer ne nasce una nuova nella buca d'uscita (Kicker::CreateSizedBallWithMass + KickXYZ), calciata.
+var _ritorni_vpx: Array = []         # [secondi rimasti, ritorno]
+## I ritorni per NOME di VPX (minuscolo): servono quando la buca non esiste come pezzo dell'editor (in Ombra K9 e K10
+## non ci sono: il tiro finisce in un kicker che nel tavolo dell'editor non è un pezzo). Vengono dallo script del tavolo.
+var _ritorni_nomi := {}              # nome VPX che distrugge → {"a": nome VPX, "tempo": s, "angolo": °, "forza": mm/s, "inclinazione": °}
 
-## Il tavolo può usare il motore VPX? (serve la cottura con le forme d'urto)
+## Il tavolo può usare il motore VPX? (servono le forme d'urto della cottura: dentro il tavolo, o nel file della cottura)
 static func adatto(desc: Dictionary) -> bool:
-	return file_fisica(desc) != ""
+	return desc.get("vpx_motore") is Dictionary or file_fisica(desc) != ""
+
+## Dati per costruire il motore: prima quelli dentro il tavolo, poi il file della cottura (tavoli importati prima del
+## 01/12). {} = non adatto.
+static func dati_motore(desc: Dictionary) -> Dictionary:
+	var v := CaricaVPX.spacchetta(desc.get("vpx_motore"))
+	if not v.is_empty():
+		return v
+	var f := file_fisica(desc)
+	if f != "":
+		var js = JSON.parse_string(FileAccess.get_file_as_string(f))
+		if js is Dictionary:
+			return js
+	return {}
 
 static func file_fisica(desc: Dictionary) -> String:
 	var arg := str(Parametri.arg("vpx_cottura")) if Parametri.argomenti.has("vpx_cottura") else ""
@@ -44,17 +65,35 @@ static func scelto(desc: Dictionary) -> bool:
 	return adatto(desc) and (str(desc.get("motore_fisico", "")) == "vpx" or Parametri.argomenti.has("motore_vpx"))
 
 func _ready() -> void:
-	super._ready()
-	var r := CaricaVPX.da_file(file_fisica(d))
+	# 0.37 (MEM-001): con --memoria_dettagli la memoria a ogni passo della costruzione del motore
+	var m := func(f): if Parametri.argomenti.has("memoria_dettagli"): print("MEMORIA_VPX %-14s %.0f MB (massimo dall'avvio %.0f MB)" % [f, OS.get_static_memory_usage() / 1048576.0, OS.get_static_memory_peak_usage() / 1048576.0])
+	m.call("prima")
+	# 02/12 (MEM-002): il motore VPX si costruisce PRIMA dei pezzi di Godot: se le palline le muove lui, i corpi dei muri di
+	# Godot non si creano (le palline non li toccano). I dati dentro il tavolo si leggono a blocchi (niente picco di +170 MB).
+	var r := CaricaVPX.da_motore(d.get("vpx_motore"))
+	if r.is_empty():
+		var dati := dati_motore(d)          # tavoli più vecchi: il file della cottura
+		r = CaricaVPX.da_info(dati) if not dati.is_empty() else {"fisica": null, "errore": "dati del motore VPX mancanti"}
+	m.call("motore")
 	fisica = r.get("fisica")
+	_palline_senza_collisioni = fisica != null
+	super._ready()
+	m.call("pezzi godot")
 	if fisica == null:
 		errore = str(r.get("errore", "cottura non leggibile"))
 		push_warning("TavoloVPX: " + errore)
 		return
-	var sv := ScriptVPX.analizza(str(d.get("vpx_pack", "")))
+	# regole riconosciute dallo script del tavolo: salvate nel tavolo all'importazione (01/12); per i tavoli più
+	# vecchi si rilegge lo script dalla cartella del tavolo VPX, se c'è. Lo script non si esegue mai.
+	var sv: Dictionary = d["vpx_script"] if d.get("vpx_script") is Dictionary else ScriptVPX.analizza(str(d.get("vpx_pack", "")))
 	fisica.limiti_velocita = sv.get("limiti_velocita", [])
 	fisica.imposta_regole_pezzi(sv.get("regole_pezzi", []))
+	# G6 (a-2, 03/12): cambi di stato riconosciuti dallo script che partono da un colpo: le regole con «per_ms» passano
+	# dalla stessa solido() (GDScript e mondo C++); quelle che partono da una routine non si inventano (restano elencate
+	# come non agganciate nel censimento)
+	fisica.imposta_stati_pezzi(sv.get("stati_pezzi", []))
 	_calci = sv.get("calci", {})
+	_carica_ritorni_vpx(sv)
 	for k in d:
 		if d[k] is Array:
 			for e in d[k]:
@@ -67,6 +106,34 @@ func _ready() -> void:
 			_palette_vpx[id] = pv
 	if not fisica.molle.is_empty():
 		_molla = fisica.molle[0]
+	# G6 (a-3): id del pezzo nell'editor → nome VPX (per comandare la collisione vera del motore)
+	for k in _id_di:
+		var cat_id: Array = _id_di[k]
+		if cat_id.size() == 2:
+			_vpx_di_id[str(cat_id[1])] = k
+	# 0.37 (02/12, PERF-006): col motore VPX in C++ il gioco lo chiama UNA volta per fotogramma (60 al secondo, come fa
+	# VPX: la fisica avanza dentro a passi fissi da 1 ms, che non cambiano), non 240: un quarto del lavoro GDScript e
+	# della fisica di Godot (pezzi che qui non muovono la pallina). Si rimette com'era quando il tavolo si chiude.
+	if fisica.mondo != null:
+		_tick_prima = Engine.physics_ticks_per_second
+		Engine.physics_ticks_per_second = TICK_VPX
+
+const TICK_VPX := 60
+var _tick_prima := 0
+
+func _exit_tree() -> void:
+	if _tick_prima > 0:
+		Engine.physics_ticks_per_second = _tick_prima
+		_tick_prima = 0
+
+## Quale motore muove la pallina adesso, in parole (pannello di debug e prove).
+func descrizione_motore() -> String:
+	if fisica == null:
+		return "motore dell'editor (VPX non caricato: %s)" % errore
+	if fisica.mondo != null:
+		return "VPX in C++ (codice originale di VPX)"
+	var perche := str(fisica.perche_gdscript)
+	return "VPX in GDScript" + (" (%s)" % perche if perche != "" else "")
 
 ## mm dell'editor <-> unità VPX (vista dall'alto: stessa origine, stessa scala)
 static func a_mm(p: Vector3) -> Vector2:
@@ -77,20 +144,46 @@ static func a_vpx(p: Vector2) -> Vector2:
 
 func _nuova_pallina(pos: Vector2) -> Pallina:
 	var b := super._nuova_pallina(pos)
-	b.collision_layer = 0
-	b.collision_mask = 0
-	b.freeze_mode = RigidBody2D.FREEZE_MODE_KINEMATIC
-	b.freeze = true
+	_prepara_pallina(b)
 	if fisica:
 		var p := a_vpx(pos)
 		var z := 25.0
 		if _molla and pos == _lancio_pos:
 			p = Vector2((_molla.x + _molla.x2) * 0.5, _molla.pos - 25.5)
 			z = _molla.bb_min.z + 25.0
-		var vb := fisica.nuova_pallina(Vector3(p.x, p.y, z), Vector3.ZERO, r_pallina / MM, 1.0)
-		_vpx_di[b] = vb
-		_pallina_di[vb] = b
+		_registra_palla(b, fisica.nuova_pallina(Vector3(p.x, p.y, z), Vector3.ZERO, r_pallina / MM, 1.0))
 	return b
+
+## La Pallina di Godot (disegno e regole) non ha collisioni proprie: la sua posizione arriva dal motore VPX.
+func _prepara_pallina(b: Pallina) -> void:
+	b.collision_layer = 0
+	b.collision_mask = 0
+	b.freeze_mode = RigidBody2D.FREEZE_MODE_KINEMATIC
+	b.freeze = true
+
+## Lega la Pallina di Godot alla palla del motore VPX (che può essere nata dal motore: es. una buca che la crea).
+func _registra_palla(b: Pallina, vb) -> void:
+	_vpx_di[b] = vb
+	_pallina_di[vb] = b
+
+## Prove (R6, 04/12/2026): quota del CENTRO della pallina (mm sopra il piano) e velocità (mm/s) nel motore VPX.
+func quota_pallina(b: Pallina) -> float:
+	if b.quota_vpx >= 0.0:
+		return b.quota_vpx * MM
+	return super.quota_pallina(b)
+
+func velocita_pallina(b: Pallina) -> Vector2:
+	var vb = _vpx_di.get(b)
+	if vb:
+		return Vector2(vb.vel.x, vb.vel.y) * MM * 100.0        # unità VPX per 10 ms -> mm/s
+	return super.velocita_pallina(b)
+
+## Prove (R6): mette una pallina già creata alla quota voluta (mm sopra il piano), come se fosse lì dall'inizio.
+func imposta_quota_pallina(b: Pallina, quota_mm: float) -> void:
+	var vb = _vpx_di.get(b)
+	if vb:
+		vb.pos.z = quota_mm / MM + vb.radius
+		b.quota_vpx = vb.pos.z
 
 func genera_pallina(pos: Vector2, vel: Vector2) -> Pallina:
 	var b := super.genera_pallina(pos, vel)
@@ -131,14 +224,27 @@ func togli_tutte() -> void:
 	_vpx_di.clear()
 	_pallina_di.clear()
 	_tenute_vpx.clear()
+	_ritorni_vpx.clear()
 
 func _physics_process(delta: float) -> void:
 	if fisica == null:
 		super._physics_process(delta)
 		return
 	t_gioco += delta
+	# R6: ritorni fra buche: allo scadere del tempo la pallina nuova nasce nella buca d'uscita
+	for i in range(_ritorni_vpx.size() - 1, -1, -1):
+		_ritorni_vpx[i][0] -= delta
+		if float(_ritorni_vpx[i][0]) <= 0.0:
+			var r_rit: Dictionary = _ritorni_vpx[i][1]
+			_ritorni_vpx.remove_at(i)
+			_nasce_da_ritorno(r_rit)
+	_solidi_passo()          # G6 (a-3): richieste di collisione in attesa o scadute (anche col motore VPX)
+	# G6-F: le porte automatiche hanno il loro passo anche qui: prima `_porte_passo` girava solo nel motore dell'editor e
+	# col motore VPX una porta che si apre da sola restava aperta per sempre (la sua scadenza non arrivava mai).
+	if not _porte_auto.is_empty():
+		_porte_passo()
 	# nuove palline e lancio automatico (come TavoloFisico)
-	if pallina_in_corsia == null and not _coda.is_empty():
+	if pallina_in_corsia == null and not _coda.is_empty() and _corsia_libera_vpx(delta):
 		var auto: bool = _coda.pop_front()
 		pallina_in_corsia = _nuova_pallina(_lancio_pos)
 		_auto_lancio = 2.0 if (auto or autoplay) else -1.0
@@ -207,6 +313,18 @@ func _physics_process(delta: float) -> void:
 			print("LENTO %d ms di fisica in %.1f ms, giri %d, test %d, pallina %s vel %s presa %s" % [n, (Time.get_ticks_usec() - t0) / 1000.0, fisica.conta_giri - g0, fisica.conta_test - c0, vb.pos, vb.vel, vb.locked_in_kicker])
 	for e in fisica.eventi:
 		_evento_vpx(str(e[0]), str(e[1]), e[2])
+	_allinea_dal_motore()
+	# cancelletti: apertura vera (angolo del motore rispetto all'angolo massimo), per la lamina che si alza
+	for cg in d.get("cancelli", []):
+		var gz = fisica.pezzo(str(cg.get("vpx", "")))
+		if gz != null and gz is PezziVPX.CancelloVPX:
+			var fondo_scala := maxf(0.1, maxf(absf(float(gz.angle_max)), absf(float(gz.angle_min))))
+			cancello_apertura[str(cg["id"])] = clampf(absf(float(gz.angle)) / fondo_scala, 0.0, 1.0)
+	# spinner: la grafica gira la lamina all'angolo vero del motore (non a una velocità ricavata dal colpo)
+	for sp in d.get("spinner", []):
+		var pz = fisica.pezzo(str(sp.get("vpx", "")))
+		if pz != null and pz is PezziVPX.SpinnerVPX:
+			spinner_angolo[str(sp["id"])] = float(pz.angle)
 	if OS.has_environment("TAVOLO_VPX_TRACCIA") and int(t_gioco * 2.0) != int((t_gioco - delta) * 2.0):
 		for vb in fisica.palline:
 			print("TVPX t=%.1f pos=%s vel=%s presa=%s palette=%d eventi=%s" % [t_gioco, vb.pos, vb.vel, vb.locked_in_kicker, _palette_vpx.size(), fisica.eventi.slice(0, 3)])
@@ -221,10 +339,29 @@ func _physics_process(delta: float) -> void:
 			continue
 		var pp := a_mm(vb.pos)
 		b.global_position = pp
+		b.quota_vpx = vb.pos.z
+		b.raggio_vpx = vb.radius
 		b.altezza = maxf(0.0, (vb.pos.z - vb.radius) * MM / 1000.0)
 		if pp.y > dim.y + 200.0 or pp.x < -50.0 or pp.x > dim.x + 50.0 or pp.y < -150.0:
 			_intervento(b, "FUORI")
 			_perdi(b)
+
+## 02/12 (LANE-001): la prossima pallina della coda nasce sulla molla solo quando nella corsia non ce n'è un'altra (prima
+## nasceva subito dopo il lancio della precedente, anche sopra di lei: nelle prove ~1 nascita su 10 a meno di 2,5 raggi da
+## un'altra pallina, e in multiball le palline si impilavano nella corsia). Come TavoloFisico (_corsia_libera). Una pallina
+## rimasta ferma in corsia non blocca la coda per sempre: dopo 4 s la pallina nuova nasce lo stesso.
+var _corsia_occupata_s := 0.0
+
+func _corsia_libera_vpx(delta: float) -> bool:
+	if _molla == null or fisica == null:
+		return true
+	var riposo: float = _molla.frame_end + _molla.rest_pos * _molla.frame_len     # dove sta la molla a riposo (unità VPX)
+	for vb in fisica.palline:
+		if vb.pos.x > _molla.x - 6.0 and vb.pos.x < _molla.x2 + 6.0 and vb.pos.y > riposo - 250.0:
+			_corsia_occupata_s += delta
+			return _corsia_occupata_s > 4.0
+	_corsia_occupata_s = 0.0
+	return true
 
 func _perdi(b: Pallina) -> void:
 	var vb = _vpx_di.get(b)
@@ -233,6 +370,35 @@ func _perdi(b: Pallina) -> void:
 		_pallina_di.erase(vb)
 	_vpx_di.erase(b)
 	_scarica(b)
+
+## G6 (a-3): la collisione di un pezzo comandata dal gioco arriva al MOTORE VPX (GDScript e mondo C++: stessa `solido`).
+## Il nome VPX del pezzo è quello salvato nell'importazione (campo «vpx»); se il pezzo non ha un nome VPX resta solo Godot.
+func _applica_solido(id: String, acceso: bool) -> void:
+	super._applica_solido(id, acceso)
+	var vpx := str(_vpx_di_id.get(id, ""))
+	if fisica != null and vpx != "":
+		fisica.solido(vpx, acceso)
+
+## G6-F: le REGOLE dello script (`regole_pezzi`, la stessa cosa che in VPX fa «PEZZO.Collidable = v») cambiano la
+## collisione DENTRO il motore, senza passare dal gioco: qui il gioco si allinea a quello che il motore ha davvero fatto
+## (solidi e porte_aperte, quindi disegno e regole) senza riscrivere niente nel motore. Senza questo allineamento il
+## gioco credeva chiusa una porta che il motore aveva aperto, e la richiesta di chiusura successiva non arrivava più al
+## motore (`_prova_solido` la considerava già fatta).
+func _allinea_dal_motore() -> void:
+	if fisica == null or fisica.scritture.is_empty():
+		return
+	for vpx in fisica.scritture:
+		var acceso := bool(fisica.scritture[vpx])
+		var cat_id: Array = _id_di.get(str(vpx), [])
+		if cat_id.size() < 2:
+			continue
+		var id: String = cat_id[1]
+		if not solidi.has(id) or bool(solidi[id]) == acceso:
+			continue
+		solidi[id] = acceso
+		if str(_solidi_geo.get(id, {}).get("tipo", "")) == "porta":
+			porte_aperte[id] = not acceso
+	fisica.scritture.clear()
 
 func _calcia(k) -> void:
 	var sc = _calci.get(k.parte.to_lower())
@@ -248,7 +414,159 @@ func _calcia(k) -> void:
 	var vel := float(info.get("uscita_vel", 650.0)) / MM * 0.01
 	k.kick(rad_to_deg(atan2(dir.x, -dir.y)), vel)
 
+## R6 (04/12/2026): i ritorni fra buche per NOME di VPX, dallo script del tavolo (ScriptVPX.ritorni: la buca che
+## distrugge, i timer accesi in catena con i loro intervalli, la buca che crea e il suo calcio). Per i tavoli importati
+## prima del 04/12 i ritorni non sono salvati nel tavolo: si rileggono dallo script del pack.
+func _carica_ritorni_vpx(sv: Dictionary) -> void:
+	_ritorni_nomi = {}
+	var da_script: Dictionary = sv.get("ritorni", {}) if sv is Dictionary else {}
+	if da_script.is_empty():
+		var pack := str(d.get("vpx_pack", ""))
+		if pack != "" and FileAccess.file_exists(pack.path_join("script.vbs")):
+			da_script = ScriptVPX.analizza(pack).get("ritorni", {})
+	for chi in da_script:
+		var r: Dictionary = da_script[chi]
+		var k: Array = r.get("kick", [0.0, 0.0, 0.0])
+		_ritorni_nomi[str(chi).to_lower()] = {
+			"a": str(r.get("a", "")).to_lower(),
+			"tempo": float(r.get("tempo_ms", 0)) / 1000.0,
+			"angolo": float(k[0]) if k.size() > 0 else 0.0,
+			"forza": float(k[1]) * 53.975 if k.size() > 1 else 0.0,   # unità VPX/10 ms -> mm/s
+			"inclinazione": float(k[2]) if k.size() > 2 else 0.0,
+		}
+	if not _ritorni_nomi.is_empty():
+		print("RITORNI fra buche (script): %s" % str(_ritorni_nomi.keys()))
+
+## R6: la pallina entra nella buca che distrugge: sparisce subito (DestroyBall) e non conta come pallina persa.
+func _entra_ritorno_vpx(nome: String, vb) -> void:
+	var r: Dictionary = _ritorni_nomi[nome]
+	var b: Pallina = _pallina_di.get(vb)
+	if b == null:
+		return
+	if fisica != null:
+		fisica.togli_pallina(vb)
+	_pallina_di.erase(vb)
+	_vpx_di.erase(b)
+	in_ritorno.erase(b)
+	palline.erase(b)
+	if is_instance_valid(b):
+		b.queue_free()
+	_ritorni_vpx.append([float(r.get("tempo", 0.0)), {"vpx": nome, "a": str(r.get("a", "")),
+		"angolo": r.get("angolo", 0.0), "forza": r.get("forza", 0.0), "inclinazione": r.get("inclinazione", 0.0), "id": ""}])
+
+## R6: fa nascere la pallina nella buca d'uscita indicata per nome di VPX (per l'editor: per id).
+func _nasce_da_ritorno(r: Dictionary) -> void:
+	var k = null
+	var pos := Vector2.ZERO
+	if str(r.get("a", "")) != "" and fisica != null:
+		k = fisica.buca(str(r.get("a", "")))
+	if k != null:
+		pos = a_mm(Vector3(k.center.x, k.center.y, 0.0))
+	else:
+		for bu in d.get("buche", []):
+			if str(bu.get("id", "")) == str(r.get("a", "")):
+				pos = Vector2(bu["pos"])
+	if pos == Vector2.ZERO:
+		return
+	var b: Pallina = super._nuova_pallina(pos)        # nodo Pallina (la palla nel motore la crea la buca, come VPX)
+	_prepara_pallina(b)
+	var vb = null
+	if k != null:
+		# VPX: CreateSizedBallWithMass (kicker.cpp riga 587: pallina al centro della buca, 0,1 sopra il piano, presa
+		# subito con «m_hitflag = true: avoid capture leaving kicker») e poi KickXYZ (riga 645): angolo in gradi con
+		# 0 = verso −Y, velocità in unità VPX per 10 ms, inclinazione in gradi.
+		vb = k.crea_pallina(r_pallina / MM, 1.0)
+		if vb != null:
+			_registra_palla(b, vb)
+			var kk: Array = [_kick_angolo(r), _kick_forza(r), _kick_inclinazione(r)]
+			k.kick(float(kk[0]), float(kk[1]), float(kk[2]))
+	else:
+		# buca che nell'editor non c'è e nessuna buca VPX: pallina creata dal motore e calciata a mano
+		vb = fisica.nuova_pallina(Vector3(a_vpx(pos).x, a_vpx(pos).y, 25.0), Vector3.ZERO, r_pallina / MM, 1.0)
+		_registra_palla(b, vb)
+		var a := deg_to_rad(float(r.get("angolo", 0.0)))
+		var inc := deg_to_rad(float(r.get("inclinazione", 0.0)))
+		var velocita := float(r.get("forza", 0.0)) / (0.53975 * 100.0)
+		var sz := sin(inc) * velocita
+		var v := velocita
+		if sz > 0.0:
+			v *= cos(inc)
+		vb.vel = Vector3(sin(a) * v, -cos(a) * v, sz)
+		vb.locked_in_kicker = false
+	if vb == null:
+		palline.erase(b)
+		b.queue_free()
+		return
+	b.global_position = a_mm(vb.pos)
+	b.quota_vpx = vb.pos.z
+	b.dal_lancio = 0.0
+	b.ignora_buche = 0.8
+	_segnala("buca", str(r.get("id", "")), a_mm(vb.pos))
+
+func _kick_angolo(r: Dictionary) -> float:
+	return float(r.get("angolo", 0.0))
+
+## Forza del calcio dal nostro dato (mm/s) alle unità di VPX (unità per 10 ms): 1 unità = 0,53975 mm, 100 passi/s.
+func _kick_forza(r: Dictionary) -> float:
+	return float(r.get("forza", 0.0)) / (0.53975 * 100.0)
+
+func _kick_inclinazione(r: Dictionary) -> float:
+	return float(r.get("inclinazione", 0.0))
+
+## R6: nel motore VPX la pallina che entra in una buca di ritorno è DISTRUTTA (Kicker::DestroyBall): sparisce subito e
+## NON conta come pallina persa; dopo il tempo dei timer ne nasce una nuova nella buca d'uscita.
+func _entra_ritorno(b: Pallina, r: Dictionary, info: Dictionary) -> void:
+	var vb = _vpx_di.get(b)
+	if vb != null and fisica != null:
+		fisica.togli_pallina(vb)
+		_pallina_di.erase(vb)
+		_vpx_di.erase(b)
+	in_ritorno.erase(b)
+	palline.erase(b)
+	if is_instance_valid(b):
+		b.queue_free()
+	_ritorni_vpx.append([float(r.get("tempo", 0.0)), r])
+	_segnala("buca", str(info.get("id", "")), info.get("pos", Vector2.ZERO))
+
+## R6: la pallina nuova nasce al centro della buca d'uscita, 0,1 unità sopra il piano della buca (VPX,
+## Kicker::CreateSizedBallWithMass) e riceve il calcio di VPX (Kicker::KickXYZ).
+func _esci_ritorno(_b, r: Dictionary) -> void:
+	var dest: Dictionary = {}
+	for bu in d.get("buche", []):
+		if str(bu.get("id", "")) == str(r.get("a", "")):
+			dest = bu
+	if dest.is_empty() or fisica == null:
+		return
+	var nuova: Pallina = _nuova_pallina(Vector2(dest["pos"]))
+	var vb = _vpx_di.get(nuova)
+	if vb == null:
+		return
+	var k = fisica.buca(str(dest.get("vpx", "")))
+	if k != null:
+		vb.pos = Vector3(k.center.x, k.center.y, k.bb_min.z + 0.1 + vb.radius)
+	var a := deg_to_rad(float(r.get("angolo", 0.0)))
+	var inc := deg_to_rad(float(r.get("inclinazione", 0.0)))
+	# mm/s -> unità VPX per 10 ms (1 unità = 0,53975 mm, 100 passi da 10 ms al secondo)
+	var velocita := float(r.get("forza", 0.0)) / (0.53975 * 100.0)
+	var sz := sin(inc) * velocita
+	var v := velocita
+	if sz > 0.0:
+		v *= cos(inc)                                  # come KickXYZ: la velocità orizzontale si accorcia se sale
+	vb.vel = Vector3(sin(a) * v, -cos(a) * v, sz)
+	vb.locked_in_kicker = false
+	vb.coll.hitflag = false
+	nuova.global_position = a_mm(vb.pos)
+	nuova.quota_vpx = vb.pos.z
+	nuova.dal_lancio = 0.0
+	nuova.ignora_buche = 0.8
+	_segnala("buca", str(dest.get("id", "")), a_mm(vb.pos))
+
 func _evento_vpx(tipo: String, parte: String, vb) -> void:
+	# R6: buca che DISTRUGGE la pallina e la fa rinascere altrove (per nome di VPX: funziona anche se la buca non è un
+	# pezzo del tavolo dell'editor)
+	if tipo == "entra" and _ritorni_nomi.has(parte.to_lower()):
+		_entra_ritorno_vpx(parte.to_lower(), vb)
+		return
 	var cat_id: Array = _id_di.get(parte.to_lower(), [])
 	if cat_id.is_empty():
 		# buca che nell'editor non c'è (es. sostituita da una prigione): se la prende, la calcia come lo script
@@ -267,6 +585,13 @@ func _evento_vpx(tipo: String, parte: String, vb) -> void:
 		"fionde":
 			if tipo == "fionda" or tipo == "colpito":
 				_segnala("fionda", id, pos)
+		"muri":
+			# con il lato «fionda» (campo «vpx» = nome dello slingshot), non pezzi della famiglia «fionde». Il motore VPX manda
+			# l'evento «fionda» solo quando la pallina colpisce davvero il lato attivo con forza (come lo script di VPX): da qui
+			# partono animazione (gomma/braccio), lampo di luce, suono e punti, con l'id del muro (es. «leftslingshot»).
+			# Gli altri colpi sui muri («colpito») non sono eventi del gioco.
+			if tipo == "fionda":
+				_segnala("fionda", id, pos)
 		"bersagli":
 			if tipo == "colpito":
 				_segnala("bersaglio", id, pos)
@@ -276,10 +601,19 @@ func _evento_vpx(tipo: String, parte: String, vb) -> void:
 				bersagli_giu[id] = false
 		"sensori":
 			if tipo == "entra":
+				sensori_dentro[id] = int(sensori_dentro.get(id, 0)) + 1
 				_segnala("sensore", id, pos)
+			elif tipo == "esce":
+				# il rollover si rialza quando la pallina se ne va (Trigger_UnHit di VPX)
+				sensori_dentro[id] = maxi(0, int(sensori_dentro.get(id, 0)) - 1)
 		"spinner":
-			if tipo == "colpito":
-				_segnala("spinner", id, pos)
+			# passaggio della lamina (SpinnerEvents_Spin, come lo script di VPX che dà i punti a ogni giro): punti, suono e luci partono da qui
+			if tipo == "colpito" or tipo == "giro":
+				var sp_pos := pos
+				for sp in d.get("spinner", []):
+					if str(sp.get("id", "")) == id:
+						sp_pos = Vector2(sp.get("pos", pos))
+				_segnala("spinner", id, sp_pos)
 		"cancelli":
 			if tipo == "colpito":
 				_segnala("cancello", id, pos)
@@ -291,6 +625,11 @@ func _evento_vpx(tipo: String, parte: String, vb) -> void:
 			for bu in d.get("buche", []):
 				if str(bu.get("id", "")) == id:
 					info = bu
+			if ritorni.has(str(info.get("id", ""))):
+				var bp: Pallina = _pallina_di.get(vb)
+				if bp != null:
+					_entra_ritorno(bp, ritorni[str(info["id"])], info)
+				return
 			var k = fisica.buca(parte)
 			if str(info.get("tipo", "")) == "scarico":
 				if k:
@@ -302,6 +641,15 @@ func _evento_vpx(tipo: String, parte: String, vb) -> void:
 				_tenute_vpx[k] = float(info.get("tempo", 1.0))
 
 ## Rialza i bersagli abbattuti di un gruppo (regole): nel motore VPX come IsDropped = False dello script
+## 29/11 (punto C): un pezzo dello script abbassato (IsDropped) perde le sue collisioni come in VPX; Visible non le cambia
+func mostra_pezzo(nome: String, v: bool) -> void:
+	super.mostra_pezzo(nome, v)
+	if fisica == null:
+		return
+	for e in d.get("pezzi_script", []):
+		if str(e.get("nome", "")).to_lower() == nome.to_lower() and "IsDropped" in e.get("proprieta", []):
+			fisica.solido(str(e["nome"]), v)
+
 func rialza(gruppo: String) -> void:
 	super.rialza(gruppo)
 	if fisica == null:

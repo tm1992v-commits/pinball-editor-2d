@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 @tool
 ## niente linguaggio di regole libero»). Interprete SENZA fisica: riceve gli eventi del tavolo (colpi, rampe, buche…)
 ## e il tempo, e fa avanzare le missioni scritte come DATI nel file del tavolo (desc["missioni"]).
@@ -36,6 +37,12 @@ var inizio_fase := 0.0
 var inizio_missione := 0.0
 var pronta := -1               # missione pronta a partire (avvio con un tiro)
 var pausa_fino := 0.0
+## G6-D (03/12/2026): eventi arrivati mentre NESSUNA missione è in corso (es. durante la pausa di 1,5 s dopo l'inizio
+## pallina, o prima che la prossima missione parta). Prima si perdevano: un sensore toccato subito dopo il lancio non
+## contava mai per la missione che stava per partire. Qui si tengono per un attimo e si ripassano appena una missione parte.
+var _in_attesa: Array = []      # [tipo, id, posizione, tempo]
+const ATTESA_EVENTI_S := 2.0    # per quanti secondi un evento può aspettare la missione
+const ATTESA_EVENTI_MAX := 48
 var hurry_valore := 0.0
 var stato_da := -1.0           # v0.18.3 modo "stato": quando si è acceso (-1 = spento)
 var energia := 0.0             # v0.18.3 energia della missione in corso (luci accese)
@@ -102,6 +109,20 @@ func inizio_pallina(t: float) -> void:
 	bloccate = 0
 	pausa_fino = t + 1.5
 
+## Ripassa gli eventi tenuti da parte (arrivati mentre nessuna missione era in corso) alla missione appena partita:
+## un sensore toccato subito dopo il lancio conta per la missione che si arma poco dopo. Finestra: ATTESA_EVENTI_S.
+func _ripeti_attesa(t: float) -> void:
+	if _in_attesa.is_empty():
+		return
+	var eventi: Array = _in_attesa.duplicate()
+	_in_attesa.clear()
+	for e in eventi:
+		if corrente < 0:
+			return
+		if t - float(e[3]) > ATTESA_EVENTI_S:
+			continue
+		evento(str(e[0]), str(e[1]), e[2], float(e[3]))
+
 ## Da chiamare a ogni fotogramma con il tempo della partita: tempo scaduto, hurry-up, avvio della prossima.
 func tick(t: float) -> void:
 	_controlla_modalita(t)
@@ -153,6 +174,8 @@ func tick(t: float) -> void:
 	else:
 		pronta = i
 		regole.messaggio.emit(Testi.t("MISSIONE PRONTA"), "%s: %s" % [nome_di(missioni[i]), _testo_avvio()], 2.5)
+	if corrente >= 0:
+		_ripeti_attesa(t)          # G6-D: gli eventi arrivati mentre nessuna missione era in corso
 
 static func priorita(m) -> int:
 	return int(m.get("priorita", 0)) if m is Dictionary else 0
@@ -292,10 +315,16 @@ func _altra_giocabile() -> bool:
 # ---------------------------------------------------------------- eventi
 func evento(tipo: String, id: String, pos: Vector2, t: float) -> void:
 	if corrente < 0:
+		# nessuna missione in corso: l'evento non si butta via, si tiene per un attimo (vedi `_ripeti_attesa`)
+		if tipo != "" and tipo != "palline":
+			_in_attesa.append([tipo, id, pos, t])
+			while _in_attesa.size() > ATTESA_EVENTI_MAX or (not _in_attesa.is_empty() and t - float(_in_attesa[0][3]) > ATTESA_EVENTI_S):
+				_in_attesa.pop_front()
 		if pronta >= 0 and _corrisponde(avvio, tipo, id):
 			var i := pronta
 			pronta = -1
 			_avvia(i, t)
+			_ripeti_attesa(t)
 		return
 	var m: Dictionary = missioni[corrente]
 	var f: Dictionary = _fase(m)
@@ -649,6 +678,10 @@ func _esegui(a: Dictionary, t: float, _pos: Vector2) -> void:
 			regole.tavolo.apri_porta(str(a["apri_porta"]), true)
 		if str(a.get("chiudi_porta", "")) != "" and regole.tavolo.porte_aperte.has(str(a["chiudi_porta"])):
 			regole.tavolo.apri_porta(str(a["chiudi_porta"]), false)
+		# G6 (a-6, 03/12): RENDI SOLIDO / ATTRAVERSABILE un pezzo (muro, rampa, porta), con durata facoltativa in ms.
+		# Il motore aspetta che nessuna pallina sia addosso al pezzo prima di cambiare (regola di TavoloFisico.imposta_solido).
+		if str(a.get("solido_pezzo", "")) != "" and regole.tavolo.has_method("imposta_solido"):
+			regole.tavolo.imposta_solido(str(a["solido_pezzo"]), bool(a.get("solido_acceso", true)), int(a.get("solido_ms", 0)))
 		if str(a.get("lama", "")) != "" and regole.tavolo.has_method("muovi_lama"):
 			regole.tavolo.muovi_lama(str(a["lama"]), str(a.get("lama_verso", "alterna")))
 	# v0.17: spettacolo di luce del tavolo

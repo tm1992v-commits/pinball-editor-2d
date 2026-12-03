@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-or-later
 """Original example music for the "Neon Lab" table, composed and synthesised entirely by code (no samples, no
 third-party material). Licence of the code: GPL-3.0-or-later; licence of the generated music: CC0-1.0 (public domain).
 Energetic electronic track, 128 BPM, A minor (Am - F - C - G), 32 bars (about 60 s), seamless loop.

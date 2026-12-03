@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 // Pinball Editor 2D v0.31 – TIMBRI della vernice (dal modo «Sprite spruzzi» di Color Domination, codice di Carmelo).
 // Il timbro nuovo SOSTITUISCE quello sotto (niente fusione): i colori delle squadre non si mescolano mai.
 // Pixel dello spruzzo mezzi trasparenti scartati (bordo netto). Colore con alfa 0 = cancella.

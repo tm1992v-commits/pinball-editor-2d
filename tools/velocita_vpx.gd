@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 extends Node
 ## VELOCITÀ DEL MOTORE VPX (29/11, piano «MONDO C++»): tiri di prova sul tavolo cotto, a passi di un fotogramma (16 ms
 ## di fisica, come nel gioco); misura il tempo di calcolo medio per ms e il PICCO per fotogramma. Confronta motore C++

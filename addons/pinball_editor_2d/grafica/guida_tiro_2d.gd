@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 @tool
 ## Sul tavolo si illumina SOLO il punto da colpire adesso, nel colore della missione: alone che respira, anello netto e
 ## 2 onde che si allargano come un faro; più forte per 3 secondi quando cambia l'obiettivo. Niente frecce né scritte.

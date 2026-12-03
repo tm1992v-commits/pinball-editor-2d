@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 // Pinball Editor 2D - MotoreVPX: the whole VPX physics engine in C++ (GDExtension), 2026-11-29, plan «MONDO C++».
 // Godot face of the world in vpx_originale/ponte/mondo_vpx.cpp, where every collider, the ball, the flipper and
 // the kd-tree are the ORIGINAL Visual Pinball X classes (https://github.com/vpinball/vpinball, GPLv3+, compiled

@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 @tool
 ## CONQUISTA DEI TERRITORI (Pinball Editor 2D v0.31, 25/11/2026 – nata per COLOR DOMINATION PINBALL, generica).
 ## Interprete SENZA fisica, come i mattoncini: riceve gli eventi del tavolo e il tempo, e decide chi possiede i

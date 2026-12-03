@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 @tool
 ## Controlli automatici della geometria (Pinball Editor 2D v0.1, 23/11/2026).
 ## VARCHI: regola dei flipper (REGOLE_FLIPPER.md §4.10, corridoi di tiro): con la pallina da 27 mm, uno spazio tra due
@@ -310,8 +311,43 @@ static func peso(desc: Dictionary, cartella := "") -> Dictionary:
 				mus += float(fa.get_length()) / mb
 				fa.close()
 	var tot := imm + cotto + mus
-	return {"immagini": imm, "cotto": cotto, "musica": mus, "totale": tot, "grandi": grandi,
-		"giudizio": "bene" if tot <= PESO_BENE else ("pesante" if tot <= PESO_TROPPO else "troppo")}
+	var giud := "bene" if tot <= PESO_BENE else ("pesante" if tot <= PESO_TROPPO else "troppo")
+	# delle immagini, quanto lavoro chiede il tavolo a ogni fotogramma (luci, immagini sul piano, forme d'urto del motore VPX)
+	var luci := 0
+	for info in (desc.get("inserti", []) as Array) + (desc.get("luci_grandi", []) as Array):
+		if info is Dictionary and info.get("luce_vpx") is Dictionary:
+			luci += 1
+	var piano := (desc.get("decorazioni", []) as Array).size()
+	var forme := 0
+	var mv = desc.get("vpx_motore")
+	if mv is Dictionary:
+		for bl in mv.get("urti", []):
+			forme += int(bl.get("n", 0))
+	var semafori := {"memoria": _semaforo(tot, PESO_BENE, PESO_TROPPO), "luci": _semaforo(float(luci), SOGLIE_LUCI[0], SOGLIE_LUCI[1]),
+		"immagini_sul_piano": _semaforo(float(piano), SOGLIE_PIANO[0], SOGLIE_PIANO[1]), "forme_urto": _semaforo(float(forme), SOGLIE_FORME[0], SOGLIE_FORME[1])}
+	var peggiore := "bene"
+	for k in semafori:
+		if semafori[k] == "troppo" or (semafori[k] == "pesante" and peggiore == "bene"):
+			peggiore = semafori[k]
+	return {"immagini": imm, "cotto": cotto, "musica": mus, "totale": tot, "grandi": grandi, "giudizio": giud,
+		"luci": luci, "immagini_sul_piano": piano, "forme_urto": forme, "semafori": semafori, "giudizio_generale": peggiore}
+
+## Soglie di luci, immagini sul piano e forme d'urto: STIMA tarata su UN solo tavolo misurato sul telefono (il tavolo pilota: 189 luci,
+const SOGLIE_LUCI := [250.0, 400.0]
+const SOGLIE_PIANO := [80.0, 160.0]
+const SOGLIE_FORME := [90000.0, 180000.0]
+
+static func _semaforo(v: float, bene: float, troppo: float) -> String:
+	return "bene" if v <= bene else ("pesante" if v <= troppo else "troppo")
+
+## Riassunto in una riga, uguale per l'editor e per l'esportazione di VPCommunity (stesso formato: chiavi del dizionario `peso`).
+static func riassunto_peso(p: Dictionary) -> String:
+	var sem: Dictionary = p.get("semafori", {})
+	var mark := {"bene": "verde", "pesante": "giallo", "troppo": "rosso"}
+	return "Peso del tavolo: %s · memoria %.0f MB (%s) · luci %d (%s) · immagini sul piano %d (%s) · forme d'urto %d (%s)" % [
+		mark.get(p.get("giudizio_generale", "bene"), "?").to_upper(), p["totale"], mark.get(sem.get("memoria", "bene")), p.get("luci", 0),
+		mark.get(sem.get("luci", "bene")), p.get("immagini_sul_piano", 0), mark.get(sem.get("immagini_sul_piano", "bene")),
+		p.get("forme_urto", 0), mark.get(sem.get("forme_urto", "bene"))]
 
 static func testo_peso(p: Dictionary) -> String:
 	return "Peso stimato in memoria: %.0f MB (immagini tue %.0f, disegno del tavolo %.0f, musiche %.0f) → %s" % [p["totale"], p["immagini"], p["cotto"], p["musica"],

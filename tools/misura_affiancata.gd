@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 ## MISURA AFFIANCATA (Pinball Editor 2D v0.35, 28/11/2026): rifà nel NOSTRO motore gli stessi tiri di prova giocati in
 ## VPX (misura2d.json scritto da vpx_linux/misura_2d.py) e mette le misure una accanto all'altra: salita e ritorno
 ## delle palette, accelerazione della pallina, velocità prima/dopo bumper e fionde, velocità del tiro della paletta.

@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 @tool
 ## COSTRUISCE IL MOTORE VPX DALLA COTTURA (Pinball Editor 2D 0.36-dev, 28/11/2026, D-031).
 ## Legge editor2d.json (formato 3: «urti_tutti», «fisica», «tavolo») e crea gli stessi oggetti d'urto che VPX usa in
@@ -11,6 +12,74 @@ const RUOLI := {"primitiva": U.Tipo.PRIMITIVE, "bersaglio": U.Tipo.HIT_TARGET, "
 	"kicker": U.Tipo.KICKER, "spinner": U.Tipo.SPINNER, "cancello": U.Tipo.GATE, "paletta": U.Tipo.FLIPPER,
 	"molla": U.Tipo.PLUNGER}
 
+## 01/12: dati del motore VPX DENTRO il tavolo (prima stavano solo nella cartella della cottura sul PC: un tavolo
+## esportato su un altro dispositivo tornava al motore dell'editor senza dirlo). Si salvano le parti di editor2d.json
+## che il motore usa (forme d'urto, fisica, misure del tavolo, proprietà dei pezzi), in binario compresso.
+const PARTI_MOTORE := ["urti_tutti", "fisica", "tavolo", "elementi", "materiali", "pallina", "formato_editor"]
+
+## 02/12 (MEM-002): formato 2 = le forme d'urto («urti_tutti», 60 000 e più voci) stanno in BLOCCHI compressi di BLOCCO_URTI
+## voci l'uno, così all'avvio si leggono un blocco alla volta (prima: tutto insieme, +170 MB per un attimo, troppo per il
+## Raspberry Pi 4 da 1 GB). Il formato 1 (un solo blocco) si legge ancora, come prima.
+const BLOCCO_URTI := 1000
+
+static func impacchetta(js: Dictionary) -> Dictionary:
+	var sub := {}
+	for k in PARTI_MOTORE:
+		if js.has(k) and k != "urti_tutti":
+			sub[k] = js[k]
+	var raw := var_to_bytes(sub)
+	var urti: Array = js.get("urti_tutti", [])
+	var blocchi: Array = []
+	var i := 0
+	while i < urti.size():
+		var b := var_to_bytes(urti.slice(i, i + BLOCCO_URTI))
+		blocchi.append({"n": mini(BLOCCO_URTI, urti.size() - i), "dimensione": b.size(),
+			"dati": Marshalls.raw_to_base64(b.compress(FileAccess.COMPRESSION_ZSTD))})
+		i += BLOCCO_URTI
+	return {"formato": 2, "dimensione": raw.size(), "dati": Marshalls.raw_to_base64(raw.compress(FileAccess.COMPRESSION_ZSTD)),
+		"urti": blocchi}
+
+## Colore di VPX (intero 0x00BBGGRR, come Windows COLORREF) -> Color di Godot (luci, aloni).
+static func colore_vpx(c: int) -> Color:
+	return Color8(c & 0xFF, (c >> 8) & 0xFF, (c >> 16) & 0xFF)
+
+## Dati del motore salvati nel tavolo -> Dictionary come editor2d.json ({} se mancano o non leggibili). Rimette insieme anche
+## le forme d'urto (formato 2): per le prove e gli strumenti; il gioco usa `da_motore`, che le legge un blocco alla volta.
+static func spacchetta(m) -> Dictionary:
+	var v := spacchetta_resto(m)
+	if v.is_empty():
+		return v
+	if int(m.get("formato", 0)) == 2:
+		var tutti: Array = []
+		for bl in m.get("urti", []):
+			tutti.append_array(blocco_urti(bl))
+		v["urti_tutti"] = tutti
+	return v
+
+## Come `spacchetta`, ma senza le forme d'urto del formato 2 (il grosso: si leggono a blocchi con `blocco_urti`).
+static func spacchetta_resto(m) -> Dictionary:
+	if not m is Dictionary or not int(m.get("formato", 0)) in [1, 2]:
+		return {}
+	var raw := Marshalls.base64_to_raw(str(m.get("dati", ""))).decompress(int(m.get("dimensione", 0)), FileAccess.COMPRESSION_ZSTD)
+	var v = bytes_to_var(raw)
+	return v if v is Dictionary else {}
+
+## Un blocco di forme d'urto del formato 2.
+static func blocco_urti(bl) -> Array:
+	if not bl is Dictionary:
+		return []
+	var raw := Marshalls.base64_to_raw(str(bl.get("dati", ""))).decompress(int(bl.get("dimensione", 0)), FileAccess.COMPRESSION_ZSTD)
+	var v = bytes_to_var(raw)
+	return v if v is Array else []
+
+## Costruisce il motore dai dati salvati nel tavolo; col formato 2 le forme d'urto passano un blocco alla volta (il picco di
+## memoria all'avvio resta di pochi MB). Stesso risultato di `da_info(spacchetta(m))`. {} se i dati mancano.
+static func da_motore(m, seme := 0) -> Dictionary:
+	var js := spacchetta_resto(m)
+	if js.is_empty():
+		return {}
+	return _costruisci(js, (m.get("urti", []) as Array) if int(m.get("formato", 0)) == 2 else [], seme)
+
 ## Restituisce {"fisica": FisicaVPX, "saltati": {tipo: n}, "oggetti": n}
 static func da_file(percorso: String, seme := 0) -> Dictionary:
 	var js = JSON.parse_string(FileAccess.get_file_as_string(percorso))
@@ -19,6 +88,10 @@ static func da_file(percorso: String, seme := 0) -> Dictionary:
 	return da_info(js, seme)
 
 static func da_info(js: Dictionary, seme := 0) -> Dictionary:
+	return _costruisci(js, [], seme)
+
+## `blocchi` = i blocchi di forme d'urto del formato 2 (vuoto: le forme sono in js["urti_tutti"]).
+static func _costruisci(js: Dictionary, blocchi: Array, seme := 0) -> Dictionary:
 	var f := FisicaVPX.new(seme)
 	var fis: Dictionary = js.get("fisica", {})
 	f.profilo = U.Profilo.V10_9 if str(fis.get("profilo_fisico", "10.8")) == "10.9" else U.Profilo.V10_8
@@ -76,74 +149,77 @@ static func da_info(js: Dictionary, seme := 0) -> Dictionary:
 			if bz.parte == "":
 				bz.parte = str(e.get("nome", ""))
 			f.bersagli[bz.parte.to_lower()] = bz
-	for u in js.get("urti_tutti", []):
-		var tu := str(u.get("tipo", ""))
-		if tu == "molla" and props.has(str(u.get("parte", ""))):
-			var m := PezziVPX.MollaVPX.new(props[u["parte"]], u.get("box", [0, 0, 0, 0, 0, 50]), f)
-			m.parte = str(u["parte"])
-			m.enabled = bool(u.get("attivo", true))
-			m.friction = float(u.get("attrito", 0.3))
-			f.aggiungi_mobile(m)
-			f.molle.append(m)
-			continue
-		if (tu == "spinner" or tu == "cancello") and props.has(str(u.get("parte", ""))):
-			var bx: Array = u.get("box", [0, 0, 0, 0, 0, 50])
-			var pz = PezziVPX.SpinnerVPX.new(props[u["parte"]], float(bx[2]), f) if tu == "spinner" else PezziVPX.CancelloVPX.new(props[u["parte"]], float(bx[2]), f)
-			pz.parte = str(u["parte"])
-			pz.elasticity = float(u.get("elasticita", 0.3))
-			pz.elasticity_falloff = float(u.get("caduta_elasticita", 0.0))
-			pz.friction = float(u.get("attrito", 0.3))
-			pz.scatter = deg_to_rad(float(u.get("dispersione_gradi", 0.0)))
-			if tu == "cancello":
-				pz.enabled = pz.collidable and bool(u.get("attivo", true))
-				cancelli[pz.parte] = pz
+	for ib in (1 if blocchi.is_empty() else blocchi.size()):
+		var urti_blocco: Array = js.get("urti_tutti", []) if blocchi.is_empty() else blocco_urti(blocchi[ib])
+		for u in urti_blocco:
+			var tu := str(u.get("tipo", ""))
+			if tu == "molla" and props.has(str(u.get("parte", ""))):
+				var m := PezziVPX.MollaVPX.new(props[u["parte"]], u.get("box", [0, 0, 0, 0, 0, 50]), f)
+				m.parte = str(u["parte"])
+				m.enabled = bool(u.get("attivo", true))
+				m.friction = float(u.get("attrito", 0.3))
+				f.aggiungi_mobile(m)
+				f.molle.append(m)
+				continue
+			if (tu == "spinner" or tu == "cancello") and props.has(str(u.get("parte", ""))):
+				var bx: Array = u.get("box", [0, 0, 0, 0, 0, 50])
+				var pz = PezziVPX.SpinnerVPX.new(props[u["parte"]], float(bx[2]), f) if tu == "spinner" else PezziVPX.CancelloVPX.new(props[u["parte"]], float(bx[2]), f)
+				pz.parte = str(u["parte"])
+				pz.elasticity = float(u.get("elasticita", 0.3))
+				pz.elasticity_falloff = float(u.get("caduta_elasticita", 0.0))
+				pz.friction = float(u.get("attrito", 0.3))
+				pz.scatter = deg_to_rad(float(u.get("dispersione_gradi", 0.0)))
+				if tu == "cancello":
+					pz.enabled = pz.collidable and bool(u.get("attivo", true))
+					cancelli[pz.parte] = pz
+				else:
+					pz.enabled = bool(u.get("attivo", true))
+				f.aggiungi_mobile(pz)
+				(f.cancelli if tu == "cancello" else f.spinner).append(pz)
+				continue
+			if str(u.get("tipo", "")) == "paletta" and pal.has(str(u.get("parte", ""))):
+				var bx: Array = u.get("box", [0, 0, 0, 0, 0, 50])
+				var pv := PalettaVPX.new(pal[str(u["parte"])], float(bx[2]), float(bx[5]), f.profilo)
+				pv.enabled = bool(u.get("attivo", true))
+				f.aggiungi_mobile(pv)
+				f.palette.append(pv)
+				continue
+			var o: U.Urto = null
+			if str(u.get("ruolo", "")) == "kicker" and tu == "sensore" and (u.get("p", []) as Array).size() == 3:
+				var pk: Array = u["p"]
+				var bxk: Array = u.get("box", [0, 0, 0, 0, 0, 0])
+				o = BucaVPX.new(Vector2(pk[0], pk[1]), float(pk[2]), float(bxk[2]), float(bxk[5]), props.get(str(u.get("parte", "")), {}))
+				f.buche.append(o)
 			else:
-				pz.enabled = bool(u.get("attivo", true))
-			f.aggiungi_mobile(pz)
-			(f.cancelli if tu == "cancello" else f.spinner).append(pz)
-			continue
-		if str(u.get("tipo", "")) == "paletta" and pal.has(str(u.get("parte", ""))):
-			var bx: Array = u.get("box", [0, 0, 0, 0, 0, 50])
-			var pv := PalettaVPX.new(pal[str(u["parte"])], float(bx[2]), float(bx[5]), f.profilo)
-			pv.enabled = bool(u.get("attivo", true))
-			f.aggiungi_mobile(pv)
-			f.palette.append(pv)
-			continue
-		var o: U.Urto = null
-		if str(u.get("ruolo", "")) == "kicker" and tu == "sensore" and (u.get("p", []) as Array).size() == 3:
-			var pk: Array = u["p"]
-			var bxk: Array = u.get("box", [0, 0, 0, 0, 0, 0])
-			o = BucaVPX.new(Vector2(pk[0], pk[1]), float(pk[2]), float(bxk[2]), float(bxk[5]), props.get(str(u.get("parte", "")), {}))
-			f.buche.append(o)
-		else:
-			o = _crea(u, f, bumper, fionde)
-		if o == null:
-			var t := str(u.get("tipo", ""))
-			saltati[t] = int(saltati.get(t, 0)) + 1
-			continue
-		o.parte = str(u.get("parte", ""))
-		o.enabled = bool(u.get("attivo", true))
-		o.elasticity = float(u.get("elasticita", 0.3))
-		o.elasticity_falloff = float(u.get("caduta_elasticita", 0.0))
-		o.friction = float(u.get("attrito", 0.3))
-		o.scatter = deg_to_rad(float(u.get("dispersione_gradi", 0.0)))
-		o.threshold = float(u.get("soglia", 0.0))
-		o.fe = bool(u.get("eventi", true))   # m_fe (cotture dal 29/11; prima: sempre sì)
-		if str(u.get("ruolo", "")) == "bersaglio":
-			o.bersaglio = f.bersagli.get(o.parte.to_lower())
-		var r := str(u.get("ruolo", ""))
-		if RUOLI.has(r) and (o.tipo_obj == U.Tipo.NORMALE or r == "kicker"):
-			o.tipo_obj = RUOLI[r]
-		if props.has(o.parte) and not o is BucaVPX:
-			o.fe = false        # muro del senso unico e staffe: oggetti senza eventi propri (m_fe spento in VPX)
-			if o is U.LineSeg and str(u.get("tipo", "")) == "linea":
-				o.ball_radius_end_tolerance = f.profilo == U.Profilo.V10_9
-		f.aggiungi(o)
+				o = _crea(u, f, bumper, fionde)
+			if o == null:
+				var t := str(u.get("tipo", ""))
+				saltati[t] = int(saltati.get(t, 0)) + 1
+				continue
+			o.parte = str(u.get("parte", ""))
+			o.enabled = bool(u.get("attivo", true))
+			o.elasticity = float(u.get("elasticita", 0.3))
+			o.elasticity_falloff = float(u.get("caduta_elasticita", 0.0))
+			o.friction = float(u.get("attrito", 0.3))
+			o.scatter = deg_to_rad(float(u.get("dispersione_gradi", 0.0)))
+			o.threshold = float(u.get("soglia", 0.0))
+			o.fe = bool(u.get("eventi", true))   # m_fe (cotture dal 29/11; prima: sempre sì)
+			if str(u.get("ruolo", "")) == "bersaglio":
+				o.bersaglio = f.bersagli.get(o.parte.to_lower())
+			var r := str(u.get("ruolo", ""))
+			if RUOLI.has(r) and (o.tipo_obj == U.Tipo.NORMALE or r == "kicker"):
+				o.tipo_obj = RUOLI[r]
+			if props.has(o.parte) and not o is BucaVPX:
+				o.fe = false        # muro del senso unico e staffe: oggetti senza eventi propri (m_fe spento in VPX)
+				if o is U.LineSeg and str(u.get("tipo", "")) == "linea":
+					o.ball_radius_end_tolerance = f.profilo == U.Profilo.V10_9
+			f.aggiungi(o)
 	for o in f.urti:
 		if cancelli.has(o.parte) and o is U.LineSeg and not o is U.TriggerLineSeg:
 			cancelli[o.parte].blockseg = o
+	var n_oggetti := f.urti.size()
 	f.prepara()
-	return {"fisica": f, "saltati": saltati, "oggetti": f.urti.size()}
+	return {"fisica": f, "saltati": saltati, "oggetti": n_oggetti}
 
 static func _v3(a: Array, i: int) -> Vector3:
 	return Vector3(float(a[i]), float(a[i + 1]), float(a[i + 2]))

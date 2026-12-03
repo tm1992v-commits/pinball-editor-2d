@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 @tool
 ## Vista del tavolo nel Pinball Editor 2D (v0.1, 23/11/2026): il tavolo dall'alto in millimetri veri.
 ## Mouse: clic = seleziona · trascina = sposta (anche i quadratini dei punti) · rotella = zoom · tasto destro o centrale
@@ -527,7 +528,9 @@ func _draw() -> void:
 		PittorePezzi.disegna(self, "piani", pr, d, base)
 	draw_set_transform_matrix(Transform2D.IDENTITY)
 	for po in d.get("porte", []):
-		_disegna_porta(po)
+		# G6-F: sul tavolo con la grafica cotta la porta è già nel fondo: non si ridisegna sopra
+		if PittorePezzi.porta_visibile(po, d):
+			_disegna_porta(po)
 	# v0.15: deviatori sul piano: posizione di partenza piena, l'altra tratteggiata, arco del movimento
 	for la in d.get("lame", []):
 		var pp: Vector2 = la["perno"]

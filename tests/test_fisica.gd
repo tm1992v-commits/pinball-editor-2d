@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 ## PHYSICS TESTS of the brief (docs/testing/PHYSICS_TESTS.md §A, task PHY-001, 26/11/2026).
 ## Every case starts from a fixed state on a small test table and runs on the fixed physics step, so it is repeatable.
 ## Each case writes its trace (tick, position, speed, events) into a CSV report.

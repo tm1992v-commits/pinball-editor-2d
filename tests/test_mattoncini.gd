@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 ## Prove dell'interprete delle MISSIONI A MATTONCINI (v0.10), senza fisica: i colpi si simulano uno per uno.
 ## Uso: godot --headless --path . res://tests/test_mattoncini.tscn
 extends Node
@@ -148,6 +149,41 @@ func _ready() -> void:
 	_modelli_034()
 	_cambio_missione()
 	_luci_ritmo()
+	await _test_evento_in_attesa()
+	await _test_azione_solido()
+
+## G6-C2 (03/12): l'azione «rendi attraversabile per N ms» eseguita da una MISSIONE cambia davvero la collisione del
+## tavolo (e la ripristina sul tempo del gioco).
+func _test_azione_solido() -> void:
+	var r := RegoleBase.new()
+	r.salva_record = false
+	r.stato = RegoleBase.GIOCO
+	r.tavolo = TavoloFisico.new(load("res://tests/test_motore.gd").descrizione())
+	add_child(r)
+	add_child(r.tavolo)                  # _ready: è lì che nasce la collisione comandabile
+	await get_tree().physics_frame
+	await get_tree().physics_frame
+	var id := "canale_sx"
+	_prova("azione solido: il muro è acceso all'inizio", r.tavolo.solido_acceso(id))
+	var dm := {"bumper": [{"id": "b1"}], "bersagli": [], "rampe": [], "buche": [], "muri": [],
+		"missioni": [{"id": "m_solido", "nome": "Solido", "fasi": [{"quando": {"tipo": "bumper"}, "volte": 1}],
+			"premio": {"punti": 0, "solido_pezzo": id, "solido_acceso": false, "solido_ms": 2000}}]}
+	var m := Mattoncini.new(dm, r)
+	m.nuova_partita()
+	m.inizio_pallina(0.0)
+	m.tick(2.0)
+	m.evento("bumper", "b1", Vector2.ZERO, 3.0)
+	_prova("azione solido: il premio della missione rende il muro attraversabile", not r.tavolo.solido_acceso(id))
+	var t0 := r.tavolo.t_gioco
+	while r.tavolo.t_gioco - t0 < 1.5:
+		await get_tree().physics_frame
+	_prova("azione solido: dopo %.0f ms è ancora attraversabile (durata 2000 ms)" % ((r.tavolo.t_gioco - t0) * 1000.0), not r.tavolo.solido_acceso(id))
+	while r.tavolo.t_gioco - t0 < 2.5:
+		await get_tree().physics_frame
+	_prova("azione solido: passati i 2000 ms il muro torna solido", r.tavolo.solido_acceso(id))
+	r.tavolo.queue_free()
+	r.queue_free()
+
 	print("==== MATTONCINI: %d OK, %d FALLITI ====" % [ok, falliti])
 	get_tree().quit(0 if falliti == 0 else 1)
 
@@ -213,6 +249,10 @@ func _luci() -> void:
 	r.colpiti = {"t1": true}
 	r.multiball = true
 	_prova("luci: pezzo colpito e multiball", RegiaDati.stato_luce({"luce_modo": "colpito", "luce_rif": "t1"}, r) == 1 and RegiaDati.stato_luce({"luce_modo": "multiball"}, r) == 1)
+	# 0.37 (catalogo B2): un'immagine sul piano si vede con le stesse regole delle luci
+	_prova("immagini: «quando si vede» segue la regola (multiball sì, pezzo non colpito no, senza regola sempre)",
+		Vista2D.stato_mostra({"mostra_modo": "multiball"}, r) == 1 and Vista2D.stato_mostra({"mostra_modo": "colpito", "mostra_rif": "t9"}, r) == 0
+		and Vista2D.stato_mostra({}, r) == 1 and Vista2D.stato_mostra({"mostra_modo": "multiball"}, null) == 1)
 	var ds := {"suoni": {"bumper": "", "rampa": "combo"}, "luci_eventi": {"bumper": {"effetto": "flash", "colore": "viola"}}}
 	_prova("suoni: scelto, nessuno, come prima", RegiaDati.suono(ds, "rampa") == "combo" and RegiaDati.suono(ds, "bumper") == "" and RegiaDati.suono(ds, "fionda") == null)
 	var ef = RegiaDati.effetto_luce(ds, "bumper")
@@ -886,3 +926,27 @@ func _cambio_missione() -> void:
 	m = mr[0]
 	m.tick(200.0)
 	_prova("cambio missione spento (come prima): si resta sulla missione", m.corrente == 0)
+
+## G6-D (03/12/2026): un evento che arriva mentre NESSUNA missione è in corso non deve perdersi.
+## `inizio_pallina` mette una pausa di 1,5 s prima di armare la prossima missione: un sensore toccato subito dopo il lancio
+## (skill shot!) arrivava in quella pausa e veniva buttato via. Con il codice di prima questa prova FALLISCE.
+func _test_evento_in_attesa() -> void:
+	var r := _regole()
+	var d := {"bumper": [{"id": "b1"}], "bersagli": [], "rampe": [], "buche": [], "muri": [],
+		"missioni": [{"id": "m_sens", "nome": "Sensore", "fasi": [{"quando": {"tipo": "sensore"}, "volte": 1}], "premio": {"punti": 50}}]}
+	var m := Mattoncini.new(d, r)
+	m.nuova_partita()
+	m.inizio_pallina(0.0)                     # pausa: nessuna missione armata fino a t = 1,5 s
+	m.evento("sensore", "s1", Vector2.ZERO, 0.2)   # arriva DURANTE la pausa
+	_prova("evento in attesa: mentre nessuna missione è in corso l'evento non fa partire niente", m.corrente < 0 and m.completate.is_empty())
+	m.tick(1.6)                               # ora la missione si arma
+	_prova("evento in attesa: l'evento arrivato durante la pausa conta per la missione appena partita",
+		m.completate.has("m_sens") and r.punti >= 50)
+	# e un evento VECCHIO (oltre la finestra di 2 s) non deve contare per una missione che parte dopo
+	var r2 := _regole()
+	var m2 := Mattoncini.new(d, r2)
+	m2.nuova_partita()
+	m2.inizio_pallina(0.0)
+	m2.evento("sensore", "s1", Vector2.ZERO, 0.2)
+	m2.tick(3.0)                              # 2,8 s dopo: fuori dalla finestra di attesa
+	_prova("evento in attesa: un evento troppo vecchio non conta (niente missioni «indietro nel tempo»)", not m2.completate.has("m_sens"))

@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 @tool
 ## guida al tiro); cambia solo l'uscita, disegnata in 2D.
 ## Nessuna regola di gioco qui: legge lo stato delle regole (stato_luci) e riceve gli effetti (segnale `effetto`).
@@ -35,6 +36,38 @@ var _led: MultiMesh
 var _pos_aloni: Array = []            # [centro, lato]
 var _pos_led: Array = []
 var _nodo_aloni: MultiMeshInstance2D
+# 01/12 (punto D): luci dei tavoli importati da VPX con il motore delle luci di VPX (LuciVPX, C++: light.cpp e bulb.cpp
+# GPL originali): accensione, lampeggio a schema e dissolvenza (anche lampadina a incandescenza) come in VPX. Le regole
+# decidono SOLO lo stato (spenta / accesa / lampeggia); quanto è accesa istante per istante lo calcola VPX.
+var luci_vpx = null                   # LuciVPX, o null (libreria C++ assente: si usa la regia di prima)
+var _id_vpx := {}                     # nome dell'inserto -> [id in LuciVPX, intensità piena VPX, ultimo stato]
+var _ms_vpx := 0.0
+# 02/12 (PERF-007): una sola chiamata alla libreria C++ per tutte le luci VPX di ogni aggiornamento (prima ~190 chiamate), e
+# le cose che non cambiano nel giro (tilt, attesa, argomenti di prova) lette una volta sola
+var _vtutte := PackedFloat32Array()   # accensione attuale di ogni luce VPX (indice = id in LuciVPX)
+var _tilt := false
+var _attesa := false
+var _prova_tutte := false             # --tutte_luci
+var _prova_tutte_inserti := false     # --tutte_luci=inserti
+var _lampade_piano: Array = []        # inserti e luci grandi: si ricalcolano solo se cambia qualcosa
+var _lampade_vive: Array = []         # le altre (atmosfera, bumper, fionde, LED): dipendono dal tempo, ogni volta
+var _nomi_piano := {}                 # nomi delle lampade del piano
+var _calma_prec := false
+var _ctx_prec: Array = []
+var _luci_prec := {}
+var _vtutte_prec := PackedFloat32Array()
+var _verifica := false                # --verifica_luci: confronta lo stato delle luci col calcolo di prima
+var verifiche_luci := 0               # (prova) quante verifiche fatte
+var errori_luci := 0                  # (prova) quante volte il calcolo nuovo era diverso da quello di prima
+## l'alone di Godot intorno resta appena accennato (prima 1.0 = nuvole di colore che coprivano il disegno)
+const ALONE_VPX := 0.3
+## 01/12: effetti dell'illuminazione generale (come «GiEffect» degli script: 2 = a caso, 1 = lampeggio), con i nostri
+## eventi: pallina extra, missione/battaglia vinta, bonus. [tipo, durata s]. Sequenze esatte di VPX (LightSeq) = poi.
+const EFFETTI_GI := {"pallina_extra": ["caso", 1.0], "missione_completa": ["caso", 1.0], "bonus": ["lampeggio", 1.0]}
+var _gi_effetto: Array = []           # [inizio, tipo, durata]
+# 01/12: lampi letti dallo script («Pezzo_Hit» → FlashForMs): pezzo colpito -> luci che lampeggiano per un po'
+var _lampi_di := {}                   # id del pezzo -> [[nome luce, durata s, passo s, stato finale]]
+var _lampi_attivi := {}               # nome luce -> [inizio, durata, passo, finale]
 
 func prepara(v: Vista2D, script_luci: Script) -> void:
 	vista = v
@@ -42,13 +75,38 @@ func prepara(v: Vista2D, script_luci: Script) -> void:
 	regole = v.regole
 	cfg = script_luci
 	intensita = float(Parametri.valore("grafica", "luci_intensita", 1.0))
+	_prova_tutte = Parametri.argomenti.has("tutte_luci")
+	_prova_tutte_inserti = Parametri.arg("tutte_luci") == "inserti"
+	_verifica = Parametri.argomenti.has("verifica_luci")
 	var d: Dictionary = vista.desc
 	var basso := Parametri.qualita() == "bassa"
 	for a in cfg.atmosfera():
 		_lampada(a[0], a[1], float(a[2]) * (0.7 if basso else 1.0), a[3], "morbida")
+	if ClassDB.class_exists("LuciVPX") and not Parametri.argomenti.has("luci_senza_vpx"):
+		luci_vpx = ClassDB.instantiate("LuciVPX")
 	for info in d["inserti"]:
 		var dim: Vector2 = info["dim"]
-		_lampada(info["id"], info["pos"], maxf(dim.x, dim.y) * 0.5, info["colore"], "lente")
+		var lv = info.get("luce_vpx")
+		if lv is Dictionary and float(lv.get("raggio", 0.0)) > 0.0:
+			# alone grande quanto il «Falloff» della luce in VPX, col suo colore (l'immagine cotta è ritagliata
+			# sull'inserto: l'alone è la luce che VPX spande intorno)
+			_lampada(info["id"], info["pos"], float(lv["raggio"]) * 2.0 / 4.4, CaricaVPX.colore_vpx(int(lv["colore"])), "lente")
+			_lampade[-1]["forza_alone"] = ALONE_VPX
+		else:
+			_lampada(info["id"], info["pos"], maxf(dim.x, dim.y) * 0.5, info["colore"], "lente")
+		if luci_vpx and lv is Dictionary and float(lv.get("intensita", 0.0)) > 0.0:
+			var id: int = luci_vpx.aggiungi(float(lv["intensita"]), int(lv["fader"]), float(lv["su"]), float(lv["giu"]),
+				str(lv["schema"]), int(lv["intervallo"]), 0.0)
+			_id_vpx[str(info["id"])] = [id, float(lv["intensita"]), 0.0, str(info.get("luce_modo", ""))]
+	# 01/12: luci grandi (immagine cotta con il suo bagliore: niente alone in più)
+	for g in d.get("luci_grandi", []):
+		_lampade.append({"nome": str(g["id"]), "pos": g["pos"], "r": 0.0, "col": Color.WHITE, "stile": "grande", "i_alone": -1,
+			"gi": bool(g.get("gi", false))})
+		var lg = g.get("luce_vpx")
+		if luci_vpx and lg is Dictionary and float(lg.get("intensita", 0.0)) > 0.0:
+			var idg: int = luci_vpx.aggiungi(float(lg["intensita"]), int(lg["fader"]), float(lg["su"]), float(lg["giu"]),
+				str(lg["schema"]), int(lg["intervallo"]), 0.0)
+			_id_vpx[str(g["id"])] = [idg, float(lg["intensita"]), 0.0, str(g.get("luce_modo", ""))]
 	for b in d["bumper"]:
 		_lampada(b["id"], b["pos"], float(b["raggio"]), cfg.colore_pezzo(b["id"]), "bumper")
 	for f in d["fionde"]:
@@ -61,7 +119,42 @@ func prepara(v: Vista2D, script_luci: Script) -> void:
 			_lampade.append({"nome": "led_%d" % i, "pos": leds[i], "r": 6.0, "col": Color.WHITE, "stile": "led",
 				"i_led": i, "i_alone": _nuovo_alone(leds[i], 20.0), "frazione": float(i) / leds.size()})
 	_crea_multimesh()
+	for l in _lampade:
+		# solo le luci col motore di VPX: il loro «lampeggia» lo fa VPX (si vede in _vtutte); le altre luci lampeggiano col
+		# tempo delle regole e si ricalcolano sempre
+		if (l["stile"] == "lente" or l["stile"] == "grande") and _id_vpx.has(l["nome"]):
+			l["_vid"] = int((_id_vpx[l["nome"]] as Array)[0])
+			l["_ps"] = -1
+			l["_pv"] = -1.0
+			_lampade_piano.append(l)
+			_nomi_piano[l["nome"]] = true
+		else:
+			_lampade_vive.append(l)
 	regole.effetto.connect(evento)
+	for info in (d["inserti"] as Array) + (d.get("luci_grandi", []) as Array):
+		for lp in info.get("luce_lampi", []):
+			var pz := str(lp.get("pezzo", ""))
+			if not _lampi_di.has(pz):
+				_lampi_di[pz] = []
+			_lampi_di[pz].append([str(info["id"]), float(lp["durata"]), float(lp["passo"]), int(lp.get("finale", 0))])
+	if not _lampi_di.is_empty() and tavolo:
+		tavolo.evento.connect(_su_evento_tavolo)
+
+## Pezzo colpito: partono i suoi lampi (come FlashForMs nello script del tavolo: acceso/spento ogni «passo» per «durata»)
+func _su_evento_tavolo(_tipo: String, id: String, _pos: Vector2) -> void:
+	for lp in _lampi_di.get(id, []):
+		_lampi_attivi[lp[0]] = [t, lp[1], lp[2], lp[3]]
+
+## Stato di un lampo in corso (1 acceso, 0 spento), -1 = nessun lampo (finito: si torna alla regola della luce)
+func _lampo_stato(nome: String) -> int:
+	if not _lampi_attivi.has(nome):
+		return -1
+	var la: Array = _lampi_attivi[nome]
+	var tt := t - float(la[0])
+	if tt >= float(la[1]):
+		_lampi_attivi.erase(nome)
+		return -1
+	return 1 if int(tt / float(la[2])) % 2 == 0 else 0
 
 ## LED del mobile in 2D: le stesse file del 3D (su a sinistra, in alto, giù a destra, nello stesso ordine), portate
 ## sul bordo di legno che si vede intorno al piano.
@@ -127,6 +220,8 @@ func _crea_multimesh() -> void:
 # ================================================================ eventi
 ## Ogni effetto delle regole avvia gli effetti di luce della tabella EVENTI del tavolo.
 func evento(nome: String, pos: Vector2) -> void:
+	if EFFETTI_GI.has(nome):
+		_gi_effetto = [t, EFFETTI_GI[nome][0], float(EFFETTI_GI[nome][1])]
 	var eventi: Dictionary = cfg.EVENTI
 	# v0.11: effetto scelto nell'editor per questo tavolo (desc["luci_eventi"])
 	var scelto = RegiaDati.effetto_luce(vista.desc, nome)
@@ -195,10 +290,10 @@ func _contributo(e: Dictionary, l: Dictionary) -> float:
 # ================================================================ stato di base
 func _base(l: Dictionary, luci: Dictionary) -> float:
 	var nome: String = l["nome"]
-	if tavolo.tilt:
+	if _tilt:
 		return 0.0
-	var attesa := regole.stato == RegoleBase.ATTESA or regole.stato == RegoleBase.GAME_OVER
-	if l["stile"] == "lente" and Parametri.argomenti.has("tutte_luci"):
+	var attesa := _attesa
+	if _prova_tutte and (l["stile"] == "lente" or (l["stile"] == "grande" and not _prova_tutte_inserti)):
 		return 1.0                # prova (sviluppo, 28/11): tutte le luci del piano accese, per vedere che ci sono tutte
 	match l["stile"]:
 		"led":
@@ -212,13 +307,79 @@ func _base(l: Dictionary, luci: Dictionary) -> float:
 		"fionda":
 			return 0.0 if attesa else 0.15
 	if attesa:
-		return 0.0
-	match int(luci.get(nome, 0)):
+		return _vpx(nome, -1) if _id_vpx.has(nome) else 0.0
+	var st := int(luci.get(nome, 0))
+	if not _gi_effetto.is_empty() and bool(l.get("gi", false)):
+		var tg := t - float(_gi_effetto[0])
+		if tg > float(_gi_effetto[2]):
+			_gi_effetto = []
+		elif _gi_effetto[1] == "lampeggio":
+			st = 1 if int(tg / 0.08) % 2 == 0 else 0
+		else:
+			st = 1 if (hash(nome) + int(tg / 0.05) * 7919) % 3 != 0 else 0
+	var ls := _lampo_stato(nome) if not _lampi_attivi.is_empty() else -1
+	if ls >= 0:
+		st = ls
+		if _id_vpx.has(nome):
+			var vv: Array = _id_vpx[nome]
+			var s2 := float(ls)
+			if s2 != float(vv[2]):
+				vv[2] = s2
+				luci_vpx.imposta_stato(int(vv[0]), s2)
+				_vtutte[int(vv[0])] = luci_vpx.intensita(int(vv[0]))
+			return clampf(_vtutte[int(vv[0])] / float(vv[1]), 0.0, 1.0)
+		return float(ls)
+	if _id_vpx.has(nome):
+		return _vpx(nome, st)
+	match st:
 		1:
 			return 1.0
 		2:
 			return 1.0 if fmod(t * 4.0, 1.0) < 0.55 else 0.12
 	return 0.0
+
+## Accensione (0..1) di una luce col motore di VPX. st = stato deciso dalle regole (0 spenta, 1 accesa, 2 lampeggia;
+## -1 = fuori partita). Una luce «lampeggia» letta dallo script lampeggia col SUO schema e passo di VPX (BlinkPattern,
+## BlinkInterval): le regole alternano 1/0 col loro orologio, qui invece lo fa VPX.
+func _vpx(nome: String, st: int) -> float:
+	var v: Array = _id_vpx[nome]
+	var stato := 0.0
+	if st < 0:
+		stato = 0.0
+	elif v[3] == "lampeggia" or st == 2:
+		stato = 2.0
+	elif st == 1:
+		stato = 1.0
+	if stato != float(v[2]):
+		v[2] = stato
+		luci_vpx.imposta_stato(int(v[0]), stato)
+		_vtutte[int(v[0])] = luci_vpx.intensita(int(v[0]))   # cambiata adesso: si rilegge subito (come prima)
+	return clampf(_vtutte[int(v[0])] / float(v[1]), 0.0, 1.0)
+
+## Prova (sviluppo, --traccia_luci_vpx): 4 volte al secondo quante luci VPX sono accese, in dissolvenza, lampeggianti.
+func _traccia_vpx() -> void:
+	var acc := 0
+	var mezze := 0
+	var lamp := 0
+	var es := ""
+	for nome in _id_vpx:
+		var s := stato_vpx(nome)
+		if float(s[1]) > 0.98:
+			acc += 1
+		elif float(s[1]) > 0.02:
+			mezze += 1
+			if es == "":
+				es = "%s=%.2f" % [nome, s[1]]
+		if float(s[0]) == 2.0:
+			lamp += 1
+	print("LUCI_VPX t=%.2f accese %d  in dissolvenza %d  lampeggianti %d  lampi in corso %d  %s" % [t, acc, mezze, lamp, _lampi_attivi.size(), es])
+
+## Stato di una luce nel motore di VPX (per le prove): [stato, accensione 0..1], o [] se la luce non lo usa.
+func stato_vpx(nome: String) -> Array:
+	if not _id_vpx.has(nome):
+		return []
+	var v: Array = _id_vpx[nome]
+	return [float(v[2]), clampf(float(luci_vpx.intensita(int(v[0]))) / float(v[1]), 0.0, 1.0)]
 
 ## Luce d'ambiente: si abbassa durante gli spettacoli; il tavolo può cambiarla per le sue modalità (es. la Notte).
 func _ambiente() -> float:
@@ -226,7 +387,22 @@ func _ambiente() -> float:
 
 # ================================================================ ciclo
 func _process(delta: float) -> void:
+	var t0 := Time.get_ticks_usec() if Vista2D.cronometro else 0
+	_processo(delta)
+	if Vista2D.cronometro:
+		Vista2D.conta("regia luci", t0)
+
+func _processo(delta: float) -> void:
 	t += delta
+	if luci_vpx and not _id_vpx.is_empty():
+		# il tempo delle luci di VPX va avanti a millisecondi interi (VPX: UpdateAnimation una volta per fotogramma)
+		_ms_vpx += delta * 1000.0
+		var ms := int(_ms_vpx)
+		if ms > 0:
+			_ms_vpx -= ms
+			luci_vpx.avanza(ms)
+		if Parametri.argomenti.has("traccia_luci_vpx") and int(t * 4.0) != int((t - delta) * 4.0):
+			_traccia_vpx()
 	if regole.stato == RegoleBase.ATTESA or regole.stato == RegoleBase.GAME_OVER:
 		_t_attesa -= delta
 		if _t_attesa <= 0.0:
@@ -253,7 +429,12 @@ func _process(delta: float) -> void:
 	_t_stati -= delta
 	if _t_stati <= 0.0:
 		_t_stati = 1.0 / 30.0
+		var ta := Time.get_ticks_usec() if Vista2D.cronometro else 0
 		_aggiorna()
+		if Vista2D.cronometro:
+			Vista2D.conta("regia luci: aggiorna", ta)
+
+const FORZA_ALONE := {"morbida": 0.75, "lente": 1.0, "bumper": 1.0, "fionda": 0.8}
 
 func _aggiorna() -> void:
 	var vivi: Array = []
@@ -267,39 +448,102 @@ func _aggiorna() -> void:
 	_effetti = vivi
 	_grande = move_toward(_grande, g, 0.25)
 	var scuro := 1.0 - 0.75 * _grande
+	var tc := Time.get_ticks_usec() if Vista2D.cronometro else 0
+	_tilt = tavolo.tilt
+	_attesa = regole.stato == RegoleBase.ATTESA or regole.stato == RegoleBase.GAME_OVER
+	if luci_vpx and not _id_vpx.is_empty():
+		_vtutte = luci_vpx.tutte()
 	luci_regole = regole.stato_luci()
-	for l in _lampade:
-		var nome: String = l["nome"]
-		var base := _base(l, luci_regole) * scuro
-		var meglio := 0.0
-		# bumper che cambiano colore col livello (Flipper Spazio): il tavolo dà il colore di adesso
-		if l["stile"] == "bumper" and cfg.has_method("colore_pezzo_vivo"):
-			l["col"] = cfg.colore_pezzo_vivo(regole, nome)
-		var col: Color = l["col"]
-		for e in _effetti:
-			var v := _contributo(e, l)
-			if v > meglio:
-				meglio = v
-				if v > base:
-					col = e["col"]
-		if l["stile"] == "morbida":
-			meglio *= 0.6
-		var lampo: float = vista.lampo(nome)
-		if lampo > maxf(base, meglio):
-			col = l["col"]
-		var acc := maxf(maxf(base, meglio), lampo)
-		_acc[nome] = acc
-		_col[nome] = col
-		if l["stile"] == "led":
-			var c: Color = col * (0.15 + 0.5 * acc + 1.2 * acc * intensita)
-			_led.set_instance_color(l["i_led"], Color(maxf(c.r, 0.1 * (1.0 - acc)), maxf(c.g, 0.1 * (1.0 - acc)), maxf(c.b, 0.1 * (1.0 - acc)), 1.0))
-			_aloni.set_instance_color(l["i_alone"], Color(col, 0.55 * acc * intensita))
-			continue
-		var forza: float = {"morbida": 0.75, "lente": 1.0, "bumper": 1.0, "fionda": 0.8}[l["stile"]] * intensita
-		_aloni.set_instance_color(l["i_alone"], Color(col, forza * acc if acc > 0.02 else 0.0))
-		# la lampada accende anche il suo pezzo vero (inserto del piano, cappello del bumper)
-		vista.accendi(nome, acc, col)
+	if _verifica and regole.has_method("stato_luci_diretto"):
+		verifiche_luci += 1
+		if luci_regole != regole.stato_luci_diretto():
+			errori_luci += 1
+	if Vista2D.cronometro:
+		Vista2D.conta("regia luci: regole", tc)
+		Vista2D.conta("regia luci: aggiornamenti (n)", Time.get_ticks_usec() - 1000)   # conta 1 per aggiornamento
+	# 02/12 (PERF-007): le luci del piano (inserti e luci grandi, quasi tutte) si ricalcolano solo se cambia qualcosa: la
+	# decisione delle regole, l'accensione VPX di una luce, il contesto (tilt, attesa, forza), o se ci sono effetti, lampi,
+	# lampi dei pezzi o l'effetto della GI in corso; altrimenti il risultato è per forza quello di prima. Le altre luci
+	# (atmosfera, bumper, fionde, LED) «respirano» col tempo e si ricalcolano sempre.
+	var calma := _effetti.is_empty() and _lampi_attivi.is_empty() and _gi_effetto.is_empty() and _grande == 0.0
+	if calma:
+		for k in vista.pezzi_con_lampo():
+			if _nomi_piano.has(k):
+				calma = false
+				break
+	var ctx := [_tilt, _attesa, intensita, scuro]
+	var contesto_uguale := calma and _calma_prec and ctx == _ctx_prec
+	var tutte_uguali := contesto_uguale and luci_regole == _luci_prec and _vtutte == _vtutte_prec
+	_calma_prec = calma
+	_ctx_prec = ctx
+	_luci_prec = luci_regole
+	_vtutte_prec = _vtutte
+	for l in _lampade_vive:
+		_una_lampada(l, scuro)
+	if not tutte_uguali:
+		for l in _lampade_piano:
+			# contesto uguale: si rifà solo la luce la cui decisione o accensione VPX è cambiata
+			var st = luci_regole.get(l["nome"], 0)
+			var vv: float = _vtutte[l["_vid"]]
+			if contesto_uguale and st == l["_ps"] and vv == l["_pv"]:
+				continue
+			l["_ps"] = st
+			l["_pv"] = vv
+			_una_lampada(l, scuro)
+	if _verifica:
+		# prova: ricalcolo di TUTTE le luci del piano da zero; se salto qualcosa che cambiava, l'accensione sarà diversa
+		var prima_acc := _acc.duplicate()
+		var prima_col := _col.duplicate()
+		for l in _lampade_piano:
+			_una_lampada(l, scuro)
+		for k in prima_acc:
+			if absf(float(prima_acc[k]) - float(_acc[k])) > 0.0001 or prima_col[k] != _col[k]:
+				errori_luci += 1
 	vista.ambiente(_ambiente())
+
+## Una lampada: livello di base + effetti + lampo, poi scritto alla grafica solo se è cambiato.
+func _una_lampada(l: Dictionary, scuro: float) -> void:
+	var nome: String = l["nome"]
+	var base := _base(l, luci_regole) * scuro
+	var meglio := 0.0
+	# bumper che cambiano colore col livello (Flipper Spazio): il tavolo dà il colore di adesso
+	if l["stile"] == "bumper" and cfg.has_method("colore_pezzo_vivo"):
+		l["col"] = cfg.colore_pezzo_vivo(regole, nome)
+	var col: Color = l["col"]
+	for e in _effetti:
+		var v := _contributo(e, l)
+		if v > meglio:
+			meglio = v
+			if v > base:
+				col = e["col"]
+	if l["stile"] == "morbida":
+		meglio *= 0.6
+	var lampo: float = vista.lampo(nome)
+	if lampo > maxf(base, meglio):
+		col = l["col"]
+	var acc := maxf(maxf(base, meglio), lampo)
+	_acc[nome] = acc
+	_col[nome] = col
+	if l["stile"] == "led":
+		var c: Color = col * (0.15 + 0.5 * acc + 1.2 * acc * intensita)
+		_led.set_instance_color(l["i_led"], Color(maxf(c.r, 0.1 * (1.0 - acc)), maxf(c.g, 0.1 * (1.0 - acc)), maxf(c.b, 0.1 * (1.0 - acc)), 1.0))
+		_aloni.set_instance_color(l["i_alone"], Color(col, 0.55 * acc * intensita))
+		return
+	# 0.37 (02/12, PERF-006): si scrive alla grafica SOLO se la luce è cambiata (prima: 189 luci riscritte 30 volte al
+	# secondo anche ferme; sul telefono ~5 ms per fotogramma)
+	var prima = l.get("_ultimo")
+	if prima is Array and absf(float(prima[0]) - acc) < 0.004 and (prima[1] as Color).is_equal_approx(col) and float(prima[2]) == intensita:
+		return
+	l["_ultimo"] = [acc, col, intensita]
+	if int(l["i_alone"]) >= 0:
+		var forza: float = float(FORZA_ALONE.get(l["stile"], 1.0)) * intensita * float(l.get("forza_alone", 1.0))
+		_aloni.set_instance_color(l["i_alone"], Color(col, forza * acc if acc > 0.02 else 0.0))
+	# la lampada accende anche il suo pezzo vero (inserto del piano, cappello del bumper)
+	vista.accendi(nome, acc, col)
+
+func _exit_tree() -> void:
+	if _verifica:
+		print("VERIFICA_LUCI controlli %d, diversi dal calcolo di prima %d" % [verifiche_luci, errori_luci])
 
 ## Accensione attuale di una lampada (0..1): per i test e per la grafica.
 func accensione(nome: String) -> float:

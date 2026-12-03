@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 ## TARATURA DEL MAGNETE (Pinball Editor 2D v0.35, 28/11/2026). Rifà nel NOSTRO motore i tiri giocati da VPX sul tavolo
 ## di prova dei magneti (vpx_linux/misura_magnete.py) e cerca le due costanti del nostro magnete («magnete_k»,
 ## «magnete_smorza» in config/gioco.cfg) che danno le traiettorie più vicine a VPX. Costanti UGUALI per tutti i tavoli:

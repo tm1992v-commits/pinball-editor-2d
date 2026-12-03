@@ -3,6 +3,34 @@
 All notable changes to the official Pinball Editor 2D. Versions follow `MAJOR.MINOR.PATCH`.
 
 ## Unreleased (0.37-dev)
+- **Script hole returns** (2026-12-03): a kicker whose table script destroys the ball and, through timers, creates
+  and kicks it from another kicker now does the same natively: the VPX engine creates the ball inside the target
+  kicker and kicks it as VPX `Kicker::CreateSizedBallWithMass` / `KickXYZ` do (GPLv3+), the ball is not counted as
+  lost; the editor engine moves it between the two kickers. Fixes the ball rolling back down a ramp on the pilot table.
+- **Ball seen through see-through parts** (2026-12-03): bakes with a transparency map (`trasparenza.bin`,
+  `distanza_opaca.bin`) hide the VPX ball and its shadow under opaque parts and show it at (1 - opacity) under plastics;
+  bakes without the map behave as before. A part above the ball top hides the ball completely (no faint ball left under it).
+- **Script-driven parts in both engines** (G6, 2026-12-02/03): parts switched on/off by the script during play,
+  two-sensor doors, timed returns on game time, ramp start heights that stay repeatable on regeneration.
+- **Imported tables play better**: slingshots, spinners, gates and rollovers react with the VPX engine (animation,
+  light, sound, points); slingshot rubbers animate with the editor engine too; imported triggers count both ways (the
+  plunger-lane exit opens); missions keep the events of the start-of-ball pause; raised flashers are drawn above the
+  ball; the next ball is born only when the plunger lane is free (LANE-001).
+- **Phones and small boards**: lighter light direction (PERF-007), 720-wide drawing sheet on ARM (PERF-006), start-up
+  memory peak 390 -> 224 MB (MEM-002), table weight check with traffic lights (PERF-007b), touch launcher in the lower
+  right corner only (TCH-001).
+- **One-command test run** `tools/prova_tutto.sh` (8 suites + ball tools, verdict lines only, `--seme=N`).
+- **Licence audit LIC-005**: SPDX header in every source file of ours, file-by-file register
+  (`docs/licensing/FILE_REGISTER.csv`, `LICENSE_AUDIT.md` §8).
+- **VPX import of script parts** (`editor/azioni_script_vpx.gd`): parts that the table script flashes, shows in steps
+  (slingshot poses), rotates, shakes or attaches to a flipper become native playfield images with these actions; the
+  script is only read as text. New image options: appear for a moment (with a delay), rotation speed, frames, follow a
+  flipper, several trigger parts. The census has a new category "fermo" (image without its action, with the reason).
+- **Images on the playfield that show/hide and move** (element catalogue B2, B3): "when it shows in game" uses the
+  same rules as playfield lights (hidden / visible / blinking); two new toy reactions, *rotate by an angle* (around a
+  pivot) and *move by an offset*, that stay or come back after a time. Tests in the mission-block and acceptance suites.
+- **Element catalogue** (`docs/project/ELEMENT_CATALOGUE.md`): every VPX part type and script behaviour with its
+  native element, design / import / test status and priority.
 - Native library built with **godot-cpp 10.0.0** (MIT, Godot 4.5 API): the rare crash at exit after the first
   import on Godot 4.7 did not happen in 4 of 4 install tests (before about 1 in 4).
 - **Whole VPX engine in C++** (`MotoreVPX`): ball, flippers, plunger, spinners, gates, kickers, targets, triggers,

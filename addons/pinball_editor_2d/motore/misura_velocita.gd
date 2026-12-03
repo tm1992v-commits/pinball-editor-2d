@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 @tool
 ## stesso titolare). Partita automatica in 2 fasi: «gioco normale» e «multiball». Per ogni fase: FPS medi, 1% dei
 ## fotogrammi peggiori, tempo di calcolo della logica e della FISICA, fotogrammi lenti, e un giudizio

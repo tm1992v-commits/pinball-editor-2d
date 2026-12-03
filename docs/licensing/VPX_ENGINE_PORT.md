@@ -160,6 +160,15 @@ Results, PC, pilot table (60 317 colliders, everything in C++):
   0.49 ms and 84 ms.
 Not measured yet: phone and Raspberry Pi.
 
+## Script hole returns (2026-12-03)
+Some tables move the ball between two kickers with their script: one kicker destroys the ball and, after timers,
+another kicker creates a ball and kicks it (on the pilot table: hole K9 -> K10 after 900 ms, kick angle 180, speed 5).
+The script is never run: `motore_vpx/script_vpx.gd` reads it as text and records the pair, the total timer time and
+the kick numbers (`ritorni`). The VPX engine then creates the ball inside the target kicker volume and kicks it with
+the same steps as VPX `Kicker::CreateSizedBallWithMass` and `Kicker::KickXYZ` (`src/parts/kicker.cpp`, marked
+`// license:GPLv3+`, rewritten in `motore/tavolo_vpx.gd`); the ball is not counted as lost. The editor engine moves the
+ball between the two kickers of the table. Tests: 7 engine tests, `tools/prova_percorso_rampa`.
+
 ## How we checked that it behaves like VPX
 1. **VPX as a black box.** Our local VPX fork (to be published with its source) has a measurement mode
    (`VPX_MISURA2D`, our own GPL code in `src/renderer/Export2D.cpp`): the real table plays scripted test shots and writes **numbers only** (ball position

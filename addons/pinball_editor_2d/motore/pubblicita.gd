@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 ## Pubblicità: in questa versione libera non c'è nessuna pubblicità né SDK di terzi (modulo vuoto, mai attivo).
 ## Chi vuole aggiungerla può farlo nel proprio gioco rispettando le licenze (vedi AI_INSTRUCTIONS.md).
 class_name Pubblicita

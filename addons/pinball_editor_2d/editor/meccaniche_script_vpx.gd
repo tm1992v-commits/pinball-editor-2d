@@ -1,10 +1,12 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 @tool
 ## MECCANICHE DALLO SCRIPT DI UN TAVOLO VPX (Pinball Editor 2D v0.34, 28/11/2026).
 ## Alcune cose che in VPX fa lo script diventano pezzi dell'editor che le fanno da soli. Si LEGGE il testo dello script
 ## (nessun codice di VPX, niente eseguito):
 ##  - PORTE: un muro che lo script toglie quando la pallina passa su un sensore («Muro.Collidable = 0» o
 ##    «Muro.IsDropped = True» dentro «Sensore_Hit») e rimette altrove → porta che si apre con quel sensore e si richiude
-##    da sola (es. il senso unico all'uscita del lancio);
+##    col sensore che la rimette (G6-F: «chiude_con», es. «Rampopen.Collidable = 1» in «closeexit_hit») oppure da sola
+##    dopo il tempo (es. il senso unico all'uscita del lancio);
 ##  - DECORAZIONI CHE GIRANO: un'immagine che lo script ruota in un timer («Disco.RotZ = Disco.RotZ + 1») → decorazione
 ##    che gira sempre.
 ##  - MAGNETI (v0.35, 28/11): «Set M = New cvpmMagnet» + «M.InitMagnet Sensore, forza» (anche dentro «With M»), acceso
@@ -36,7 +38,7 @@ static func applica(desc: Dictionary) -> Dictionary:
 	var abilitati := {}               # routine -> timer che accende
 	var routine := ""
 	var apre := {}                    # muro -> sensore che lo toglie
-	var chiude := {}                  # muro -> c'è un punto che lo rimette
+	var chiude := {}                  # muro -> {"rimesso": true, "sensori": [sensori che lo rimettono]}
 	var girano := {}
 	for riga0 in FileAccess.get_file_as_string(fs).split("\n"):
 		var riga := riga0.to_lower()
@@ -84,7 +86,16 @@ static func applica(desc: Dictionary) -> Dictionary:
 			if routine.ends_with("_hit"):
 				apre[t.get_string(1)] = routine.trim_suffix("_hit")
 		for t in re_rimette.search_all(riga):
-			chiude[t.get_string(1)] = true
+			# G6-F: non basta sapere che il muro torna: conta QUALE routine lo rimette. Se è un `<sensore>_hit` quello è
+			# il sensore di CHIUSURA della porta (in Ombra: «closeexit_hit» rimette Rampopen.Collidable = 1). Se il muro
+			# torna da un timer o da una routine di gioco non c'è un sensore: la porta si chiude solo col tempo.
+			var mn := t.get_string(1)
+			if not chiude.has(mn):
+				chiude[mn] = {"rimesso": true, "sensori": []}
+			if routine.ends_with("_hit"):
+				var sid := _pezzo(desc, routine.trim_suffix("_hit"))
+				if sid != "" and not (chiude[mn]["sensori"] as Array).has(sid):
+					chiude[mn]["sensori"].append(sid)
 		if routine.ends_with("_timer"):
 			for g in re_gira.search_all(riga):
 				if g.get_string(1) == g.get_string(3):
@@ -108,10 +119,12 @@ static func applica(desc: Dictionary) -> Dictionary:
 		muri.remove_at(mi)
 		if not desc.get("porte") is Array:
 			desc["porte"] = []
+		var chiude_con: Array = chiude[muro_nome].get("sensori", [])
 		desc["porte"].append({"id": str(mu.get("id", muro_nome)), "vpx": mu.get("vpx", ""), "punti": PackedVector2Array(pts), "aperta": false,
-			"stile": "porta", "apre_con": "colpo", "pezzo": sensore, "tempo_aperta": 1.5, "lato_pallina": "sinistra", "cerniera": "inizio",
+			"stile": "porta", "apre_con": "colpo", "pezzo": sensore, "chiude_con": chiude_con, "tempo_aperta": 1.5, "lato_pallina": "sinistra", "cerniera": "inizio",
 			"verso_apertura": "sinistra", "angolo_apertura": 75.0, "solo_fisica": bool(mu.get("solo_fisica", false)),
-			"nome": "Porta (script del tavolo: si apre passando su «%s»)" % sensore})
+			"nome": ("Porta (script del tavolo: si apre passando su «%s»%s)" % [sensore,
+				(", si richiude passando su «%s»" % str(chiude_con[0])) if not chiude_con.is_empty() else ""])})
 		out["porte"] += 1
 	# magneti
 	for var_m in magneti:

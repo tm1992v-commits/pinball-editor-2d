@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 @tool
 ## AVVISO DI COPYRIGHT (GPL-3.0-or-later). Parti di questo file sono riscritte in GDScript dal codice di
 ## Visual Pinball X, Copyright (C) 2000-2026 Visual Pinball development team and contributors, GPL-3.0-or-later
@@ -32,6 +33,8 @@ var ignora_buche := 0.0
 var dal_lancio := 99.0
 var altezza := 0.0                     # metri grafici (0 = sul piano)
 var nascosta := false                  # sotto il tavolo (passaggi segreti, cassa): non si disegna, non collide
+var quota_vpx := -1.0                 # quota del CENTRO della pallina nel motore VPX (unità VPX; -1 = non c'è: motore dell'editor)
+var raggio_vpx := 25.0                # raggio della pallina nel motore VPX (unità VPX)
 ## livello di gioco: 0 = piano principale, 1, 2… = piani rialzati (mini-playfield). La pallina tocca solo gli oggetti
 ## del suo livello (strato di collisione 1 << livello); "quota" = altezza grafica di quel piano in mm.
 var livello := 0

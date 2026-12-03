@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 // Pinball Editor 2D - native static hit tests of the rewritten Visual Pinball X physics (GDExtension).
 //
 // Derived from Visual Pinball X (https://github.com/vpinball/vpinball), files src/physics/collide.cpp, collide.h,

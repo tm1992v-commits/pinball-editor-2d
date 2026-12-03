@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 @tool
 ## non sono scritti sul tabellone, si scoprono giocando; ognuno vale UNA volta per partita. Sono DATI nel tavolo
 ## (desc["segreti"]) e girano in parallelo alle missioni, senza disturbarle. Tipi:

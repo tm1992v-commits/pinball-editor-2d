@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 // Pinball Editor 2D - OUR OWN minimal stand-in for the VPX plunger part: only the fields the GPL file
 // physics/hitplunger.cpp reads (written from its use, 2026-11-29). GPL-3.0-or-later.
 #pragma once

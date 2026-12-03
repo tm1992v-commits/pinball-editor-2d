@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 @tool
 ## Schede dei pezzi del Pinball Editor 2D (v0.1, 23/11/2026): per ogni tipo di pezzo del motore dice in quale lista
 ## nasce un pezzo nuovo. L'editor costruisce libreria e pannello delle proprietà SOLO da qui: un pezzo nuovo del motore
@@ -219,10 +220,19 @@ const TIPI := {
 			{"k": "reagisce", "nome": "Giocattolo: si muove quando…", "tipo": "scelta",
 				"opzioni": ["(mai)", "bumper colpito", "fionda", "bersaglio", "imbocco della rampa", "rampa completata", "spinner", "buca", "pallina prigioniera", "corsia (sensore)", "missione: inizio", "missione completata", "multiball", "cattura (collezione)", "evoluzione", "pallina extra"],
 				"valori": ["", "bumper", "fionda", "bersaglio", "rampa_entrata", "rampa", "spinner", "buca", "captive", "sensore", "missione_inizio", "missione_completa", "multiball", "cattura", "evoluzione", "pallina_extra"]},
-			{"k": "reagisce_id", "nome": "…solo per il pezzo (nome; vuoto = tutti)", "tipo": "testo", "pro": true},
-			{"k": "anim", "nome": "Giocattolo: come si muove", "tipo": "scelta", "opzioni": ["gira", "salta", "trema", "pulsa", "lampeggia"], "valori": ["gira", "salta", "trema", "pulsa", "lampeggia"]},
+			{"k": "reagisce_id", "nome": "…solo per il pezzo (nome, o più nomi separati da virgola; vuoto = tutti)", "tipo": "testo", "pro": true},
+			{"k": "anim", "nome": "Giocattolo: come si muove", "tipo": "scelta", "opzioni": ["gira", "salta", "trema", "pulsa", "lampeggia", "ruota di un angolo", "si sposta", "appare per un momento"], "valori": ["gira", "salta", "trema", "pulsa", "lampeggia", "ruota", "sposta", "appare"]},
+			# 0.37 (01/12, catalogo B3): GIRA/SPOSTA QUANDO… (es. un braccio che si alza, un globo che si gira)
+			{"k": "muovi_angolo", "nome": "Ruota di un angolo: di quanto", "tipo": "angolo", "unita": "°"},
+			{"k": "muovi_spost", "nome": "Si sposta: di quanto (destra, giù)", "tipo": "vec", "unita": "mm"},
+			{"k": "muovi_perno", "nome": "Ruota di un angolo: perno (rispetto al centro)", "tipo": "vec", "unita": "mm", "pro": true},
+			{"k": "muovi_tempo", "nome": "Tempo del movimento", "tipo": "num", "unita": "s", "min": 0.05, "max": 5.0},
+			{"k": "muovi_ritardo", "nome": "Appare per un momento: dopo quanto (dal colpo)", "tipo": "num", "unita": "s", "min": 0.0, "max": 5.0, "pro": true},
+			{"k": "gira_vel", "nome": "«Gira piano»: velocità (giri al secondo × 6,28)", "tipo": "num", "unita": "rad/s", "min": -20.0, "max": 20.0, "pro": true},
+			{"k": "segue_paletta", "nome": "Segue la paletta (nome della paletta; vuoto = no)", "tipo": "testo", "pro": true},
+			{"k": "muovi_resta", "nome": "Torna indietro dopo (0 = resta; il colpo dopo lo riporta)", "tipo": "num", "unita": "s", "min": 0.0, "max": 60.0},
 		],
-		"nuovo": {"dim": Vector2(100, 100), "angolo": 0.0, "opacita": 1.0, "specchiata": false, "sopra": false, "sempre": "", "reagisce": "", "anim": "salta"}},
+		"nuovo": {"dim": Vector2(100, 100), "angolo": 0.0, "opacita": 1.0, "specchiata": false, "sopra": false, "sempre": "", "reagisce": "", "anim": "salta", "muovi_angolo": 0.0, "muovi_spost": Vector2.ZERO, "muovi_perno": Vector2.ZERO, "muovi_tempo": 0.3, "muovi_resta": 0.0}},
 	# v0.9: PIANO RIALZATO (mini-tavolo sopra il tavolo): si disegna la forma come un muro chiuso (o un clic = forma
 	# pronta). I pezzi messi dentro vanno sul piano; rampe che finiscono dentro e buche che «mandano la pallina» dentro
 	# lo raggiungono.

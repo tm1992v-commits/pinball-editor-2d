@@ -1,4 +1,5 @@
 #!/bin/bash
+# SPDX-License-Identifier: GPL-3.0-or-later
 # Downloads godot-cpp (MIT, Godot Engine contributors) at the version used by Pinball Editor 2D, next to this script.
 # Since 2026-11-29: godot-cpp 10.0.0 (built for the Godot 4.5 API, see SConstruct): it fixes a rare crash at exit on
 # Godot 4.7 seen with godot-cpp 4.5.

@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 ## RAPPORTO DI COPERTURA VPX (Pinball Editor 2D v0.35, 28/11/2026): per qualsiasi tavolo di Visual Pinball X in formato
 ## aperto (cartella pack o file .vpz) converte il tavolo come fa l'editor e scrive quali valori propri del tavolo l'editor
 ## non usa ancora, quali tipi o campi non conosce e quali pezzi non converte (editor/copertura_vpx.gd). Uso:

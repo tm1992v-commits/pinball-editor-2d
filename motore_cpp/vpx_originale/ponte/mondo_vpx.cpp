@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 // Pinball Editor 2D - the world of the native VPX engine (see mondo_vpx.h). Our own code, GPL-3.0-or-later.
 // Every collider, the ball and the flipper are the ORIGINAL VPX classes (collide.cpp, collideex.cpp, hitball.cpp,
 // hitflipper.cpp, kdtree.cpp: GPLv3+, compiled unchanged). The cycle below follows, step by step, the algorithm of

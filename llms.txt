@@ -8,7 +8,9 @@ Install: copy `addons/pinball_editor_2d/` into a Godot 4.5+ project (tested on 4
 - [README](README.md): what it is, install, versions, what is missing, roadmap, how to contribute
 - [AI instructions](AI_INSTRUCTIONS.md): rules for AI assistants working on this repository
 - [Start here for developers](docs/START_HERE.md): project memory and session protocol
+- [Next session](docs/project/NEXT_SESSION.md): current position and goal
 - [Feature inventory](docs/project/PROJECT_STATE.md): status of every feature and its tests
+- [Agent workflow](docs/project/AGENT_WORKFLOW.md): roles, sub-agents, session routine
 - [Architecture](docs/project/ARCHITECTURE.md) and [development guide](docs/DEVELOPMENT.md)
 - [How the VPX engine was ported](docs/licensing/VPX_ENGINE_PORT.md): source files, licences, bench numbers
 - [Test matrix](docs/testing/TEST_MATRIX.md): every test suite and its command
@@ -27,3 +29,4 @@ Install: copy `addons/pinball_editor_2d/` into a Godot 4.5+ project (tested on 4
 - Only VPX files marked `// license:GPLv3+` may be translated; other VPX files are never used.
 - Physics changes must be measured against recorded shots, not tuned by guess.
 - Identifiers and comments in the code are in Italian; documentation is in English.
+- `docs/project/history/` is an archive: do not read it unless the maintainer asks.

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 // Pinball Editor 2D - the WORLD of the native VPX engine (2026-11-29, plan «MONDO C++»): balls, flippers, playfield,
 // glass, every part collider and the 1 ms physics cycle, all with the ORIGINAL VPX classes (GPL files in ../vpx/,
 // compiled unchanged). Plain C++ types only (no Godot, no VPX headers here), so the Godot class MotoreVPX

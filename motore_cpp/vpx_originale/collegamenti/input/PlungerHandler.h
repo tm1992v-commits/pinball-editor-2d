@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 // Pinball Editor 2D - OUR OWN stand-in for the VPX plunger sensor handler, written ONLY from how the GPL file
 // physics/hitplunger.cpp uses it (the VPX header has no free licence and is never opened). 2026-11-29, GPL-3.0-or-later.
 // Our engine has no mechanical plunger sensor: PhysicsEngine::GetPlungerHandler() returns nullptr, and

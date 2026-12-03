@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 @tool
 ## Audio Manager centralizzato (autoload "Audio").
 ## - 4 canali con volume indipendente: Musica, Effetti, Voci, Ambiente.

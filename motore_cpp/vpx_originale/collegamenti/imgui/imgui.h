@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 // Pinball Editor 2D - OUR OWN no-op stand-in for the few Dear ImGui names used by the debug drawing functions
 // (DrawUI) of the GPL VPX physics files. Nothing is drawn: our editor draws in Godot. GPL-3.0-or-later.
 #pragma once

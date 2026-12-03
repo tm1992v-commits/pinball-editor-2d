@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 @tool
 ## AVVISO DI COPYRIGHT (GPL-3.0-or-later). Formato dei campi e regola «valori del pezzo o del materiale fisico» riscritti dal
 ## codice di Visual Pinball X, Copyright (C) 2000-2026 Visual Pinball development team and contributors, GPL-3.0-or-later
@@ -87,7 +88,7 @@ static func leggi(percorso: String) -> Dictionary:
 			if m is Dictionary:
 				materiali[str(k).get_file().get_basename()] = m
 	var nome := str(man.get("name", "")) if man is Dictionary else ""
-	return {"ok": true, "tavola": tavola, "pezzi": pezzi, "materiali": materiali,
+	return {"ok": true, "tavola": tavola, "pezzi": pezzi, "materiali": materiali, "pack": percorso,
 		"nome": nome if nome != "" else percorso.get_file().get_basename()}
 
 ## v0.35 (28/11): FISICA PROPRIA DI UN PEZZO (muro, gomma, rampa, bersaglio), uguale per tutti i tavoli. Regola di VPX
@@ -209,6 +210,15 @@ static func converti(letto: Dictionary, d: Dictionary) -> Dictionary:
 	var mat_t: Dictionary = letto.get("materiali", {})
 	var sospese: Array = []                # v0.34: [nome, rampa] tutte sopra la pallina, da collegare o saltare
 	var gate_lancio := {}
+	# G6 (a-5, 03/12): i pezzi che all'avvio sono SPENTI o INVISIBILI ma che lo script accende (collisione) vanno
+	# importati lo stesso: senza pezzo non c'è niente da accendere in partita. `solido_iniziale` = stato di VPX all'avvio,
+	# così all'avvio non collida niente di nuovo. I nomi toccati vengono dallo stesso riconoscitore dell'importazione.
+	var toccati := {}
+	if str(letto.get("pack", "")) != "":
+		for e in ScriptVPX.analizza(str(letto["pack"])).get("stati_pezzi", []):
+			if str(e.get("cosa", "")) in ["solido", "abbassato"]:
+				toccati[str(e.get("vpx_id", ""))] = true
+	var acceso_da_script := func(n: String) -> bool: return toccati.has(n.to_lower())
 	for p in letto["pezzi"]:
 		var tipo := str(p.get("$type", ""))
 		var nome := str(p.get("nome", tipo))
@@ -219,7 +229,7 @@ static func converti(letto: Dictionary, d: Dictionary) -> Dictionary:
 			continue
 		match tipo:
 			"surface":
-				if not bool(p.get("collidable", true)):
+				if not bool(p.get("collidable", true)) and not acceso_da_script.call(nome):
 					salta.call("muri decorativi senza urti")
 					continue
 				if float(p.get("height_bottom", 0.0)) >= SOPRA_PALLINA:
@@ -235,6 +245,7 @@ static func converti(letto: Dictionary, d: Dictionary) -> Dictionary:
 				# strette di VPX (29 mm per una pallina da 27) diventavano troppo strette e la pallina si incastrava
 				prendi.call("muri", {"id": _id(nome, usati), "tipo": "metallo", "chiuso": true, "pieno": true, "senso_unico": false,
 					"altezza": clampf(float(p.get("height_top", 50.0)) * MM, 5.0, 60.0), "controllo": pv,
+					"solido_iniziale": bool(p.get("collidable", true)),
 					"curvi": dp.map(func(x): return bool(x.get("smooth", false))),
 					"fionda": dp.map(func(x): return bool(x.get("slingshot", false))),
 					"forza_fionda": clampf(float(p.get("slingshot_force", 80.0)) * MM * 15.0, 200.0, 1500.0),
@@ -321,8 +332,14 @@ static func converti(letto: Dictionary, d: Dictionary) -> Dictionary:
 				var b := _box(_punti(p))
 				if b.size == Vector2.ZERO:
 					b = Rect2(_v(p.get("center")) - Vector2(12, 4), Vector2(24, 8))
+				# G6-E (03/12): un trigger di VPX non ha un verso: il suo evento «colpito» arriva quando la pallina
+				# entra, da qualunque parte (nel .vbs la pallina che sale nella corsia di lancio fa aprire il passaggio
+				# «Rampopen» passando su «openexit»). Prima qui si scriveva dir = (0,1) — «conta solo in giù» — e i
+				# sensori IMPORTATI contavano metà passaggi: la pallina non usciva più dalla corsia di lancio.
+				# Senza «dir» il sensore conta da tutte e due le parti (come VPX); il verso resta una scelta dei tavoli
+				# disegnati nell'editor (schede.gd: «Verso che conta»).
 				prendi.call("sensori", {"id": _id(nome, usati), "pos": b.get_center(),
-					"dim": Vector2(clampf(b.size.x, 8.0, 120.0), clampf(b.size.y, 4.0, 120.0)), "dir": Vector2(0, 1), "gruppo": ""})
+					"dim": Vector2(clampf(b.size.x, 8.0, 120.0), clampf(b.size.y, 4.0, 120.0)), "gruppo": ""})
 			"light":
 				var b := _box(_punti(p))
 				var r := float(p.get("radius", 25.0)) * MM
@@ -335,7 +352,7 @@ static func converti(letto: Dictionary, d: Dictionary) -> Dictionary:
 					"dim": Vector2(clampf(b.size.x, 8.0, 60.0), clampf(b.size.y, 8.0, 60.0)), "angolo_luce": 0.0,
 					"dir": Vector2(0, -1), "colore": _colore(p.get("color", 255))})
 			"ramp":
-				if not bool(p.get("collidable", true)) or not bool(p.get("visible", true)):
+				if (not bool(p.get("collidable", true)) or not bool(p.get("visible", true))) and not acceso_da_script.call(nome):
 					salta.call("rampe decorative senza urti")
 					continue
 				var pv := _punti(p)
@@ -350,6 +367,7 @@ static func converti(letto: Dictionary, d: Dictionary) -> Dictionary:
 						var dpr: Array = p["dragpoints"]
 						prendi.call("muri", {"id": _id(nome, usati), "tipo": "metallo", "chiuso": false, "senso_unico": false,
 							"altezza": clampf(hw * MM, 5.0, 60.0), "controllo": pv,
+							"solido_iniziale": bool(p.get("collidable", true)),
 							"curvi": dpr.map(func(x): return bool(x.get("smooth", false))),
 							"fionda": dpr.map(func(_x): return false), "forza_fionda": 680.0, "lamina": LAMINA_VPX,
 							"fisica_vpx": fisica_pezzo(p, mat_t)})
@@ -371,10 +389,14 @@ static func converti(letto: Dictionary, d: Dictionary) -> Dictionary:
 				var filo := int(p.get("type", 0)) != 0
 				var er := {"id": "", "nome": nome, "punti": pts, "stile": "filo" if filo else "",
 					"frecce": false, "larghezza": clampf(float(p.get("width_bottom", 75.0)) * MM, 34.0, 160.0), "mezze": mezze_rampa(p),
+					"solida": true, "solido_iniziale": bool(p.get("collidable", true)),
+					"z_inizio_prop": snappedf(hb, 1.0),
 					"fisica_vpx": fisica_pezzo(p, mat_t)}
 				if sospesa:
 					# v0.34: rampa tutta sopra la pallina: dal piano non ci si sale. Si tiene solo se continua un'altra
 					# rampa (comincia dove quella finisce): l'editor poi le collega da solo. Si decide alla fine.
+					# G6 (a-5): se lo script ne accende/spegne la collisione si tiene comunque: è un pezzo che in partita
+					# cambia (spenta all'avvio), non una decorazione.
 					sospese.append([nome, er])
 					continue
 				er["id"] = _id(nome, usati)
@@ -410,8 +432,23 @@ static func converti(letto: Dictionary, d: Dictionary) -> Dictionary:
 					sospese.erase(x)
 					cambiato = true
 					break
+	for _x in sospese.duplicate():
+		# G6 (a-5): una rampa sospesa che lo script accende/spegne si tiene lo stesso (spenta all'avvio: non collide),
+		# altrimenti in partita non ci sarebbe niente da accendere
+		if acceso_da_script.call(str(_x[0])):
+			corrente["nome"] = _x[0]
+			_x[1]["id"] = _id(str(_x[0]), usati)
+			prendi.call("rampe", _x[1])
+			sospese.erase(_x)
 	for _x in sospese:
 		salta.call("rampe sospese, senza imbocco dal piano né da un'altra rampa")
+	# G6-G: `z_inizio_prop` è la quota MISURATA del PUNTO D'INIZIO (height_bottom del pezzo in VPX): deve sempre
+	# combaciare con `punti[0]`. Se una rampa è stata girata qui sopra (`punti.reverse()`, disegnata al contrario in VPX)
+	# il suo inizio è l'altro capo, alla quota di height_top: senza questa riga la misura resterebbe quella del vecchio
+	# primo punto e a ogni rigenerazione l'editor riporterebbe la rampa 17-22 mm più in basso, staccandola dalla rampa
+	for r in d["rampe"]:
+		if r is Dictionary and r.has("z_inizio_prop") and r.get("punti", []).size() >= 2:
+			r["z_inizio_prop"] = snappedf(float(r["punti"][0].z), 1.0)
 	corrente["nome"] = ""
 	# palette: il motore vuole «sx» e «dx» come le due principali (le più basse a sinistra e a destra)
 	var pal: Array = d["palette"]

@@ -1,6 +1,8 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 ## Caccia alle palline incastrate (21/11/2026): N palline casuali (posizione e velocità) su tutto il tavolo, 5 palline
 ## alla volta per 8 s. Conta palline ferme (sotto 8 mm/s per oltre 2 s, non tenute in una buca) e palline uscite dal tavolo.
-## Uso: godot --headless --fixed-fps 60 --path . res://tools/caccia_incastri.tscn -- --tavolo=spazio --palline=300
+## Uso: godot --headless --fixed-fps 60 --path . res://tools/caccia_incastri.tscn -- --tavolo=spazio --palline=300 [--seme=N]
+## R4: --seme=N (default 21112026, quello di sempre) rende la caccia ripetibile: stesso seme = stessi numeri.
 extends Node
 func _ready() -> void:
 	await get_tree().process_frame
@@ -17,7 +19,9 @@ func _ready() -> void:
 	var fuori := 0
 	var interventi := 0
 	var fatte := 0
-	seed(21112026)
+	# R4: --seme=N → stesso seme, stessi numeri (confronto fra due versioni del motore); senza, il seme di sempre
+	var seme := int(Parametri.arg("seme")) if Parametri.arg("seme") != "" else 21112026
+	seed(seme)
 	# v0.13 (Pinball Editor 2D): sui tavoli dell'editor prima si gioca da soli (lancio e palette automatiche) e si
 	# segnano le zone dove la pallina ARRIVA DAVVERO; poi le palline di prova nascono solo lì. Così non ci sono più
 	# falsi allarmi nelle zone chiuse (es. una corsia dove la pallina entra solo da un kicker).

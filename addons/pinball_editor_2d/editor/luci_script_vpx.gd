@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 @tool
 ## LUCI DALLO SCRIPT DI UN TAVOLO VPX (Pinball Editor 2D v0.34, 28/11/2026).
 ## In Visual Pinball X quasi tutte le luci del piano partono SPENTE e le accende lo script del tavolo (VBScript).
@@ -21,7 +22,7 @@ const RIF_PAROLE := {"missione_in_corso": "@battaglie"}
 
 ## Legge lo script (cartella pack del tavolo). Nomi delle luci in minuscolo.
 static func analizza(pack: String) -> Dictionary:
-	var out := {"accese": {}, "lampeggia": {}, "ritmo": {}, "routine": {}, "toccate": {}, "script": false}
+	var out := {"accese": {}, "lampeggia": {}, "ritmo": {}, "routine": {}, "toccate": {}, "lampi": {}, "script": false}
 	if pack == "" or not DirAccess.dir_exists_absolute(pack):
 		return out
 	var coll := {}
@@ -35,8 +36,12 @@ static func analizza(pack: String) -> Dictionary:
 	if FileAccess.file_exists(fs):
 		out["script"] = true
 		var re_sub := RegEx.create_from_string("^\\s*(?:private\\s+|public\\s+)?(?:sub|function)\\s+(\\w+)")
-		var re_stato := RegEx.create_from_string("(\\w+)\\.state\\s*=\\s*(\\w+)")
+		# 01/12: anche «X.Visible = 1/True» (cartelli luminosi mostrati dallo script, es. «start mission»)
+		var re_stato := RegEx.create_from_string("(\\w+)\\.(?:state|visible)\\s*=\\s*(\\w+)")
 		var re_for := RegEx.create_from_string("for\\s+each\\s+(\\w+)\\s+in\\s+(\\w+)")
+		# 01/12: LAMPO «FlashForMs luce, durata_ms, passo_ms, stato_finale» (funzione scritta dall'autore del tavolo,
+		# non copiata: si legge solo la chiamata; il lampo lo fa la nostra regia)
+		var re_lampo := RegEx.create_from_string("flashforms\\s+(\\w+)\\s*,\\s*([0-9]+)\\s*,\\s*([0-9]+)\\s*,\\s*(\\w+)")
 		var routine := ""
 		var giro := {}                       # variabile del For each -> collezione
 		for riga0 in FileAccess.get_file_as_string(fs).split("\n"):
@@ -48,6 +53,12 @@ static func analizza(pack: String) -> Dictionary:
 			if m:
 				routine = m.get_string(1)
 				giro.clear()
+			var ml := re_lampo.search(riga)
+			if ml and not riga.strip_edges().begins_with("sub ") and routine != "flashforms":
+				var nl := ml.get_string(1)
+				if not out["lampi"].has(nl):
+					out["lampi"][nl] = []
+				out["lampi"][nl].append([routine, int(ml.get_string(2)), int(ml.get_string(3)), ml.get_string(4)])
 			for mf in re_for.search_all(riga):
 				giro[mf.get_string(1)] = mf.get_string(2)
 			for ms in re_stato.search_all(riga):
@@ -59,7 +70,7 @@ static func analizza(pack: String) -> Dictionary:
 							out["accese"][l] = true
 					continue
 				out["toccate"][n] = true
-				if v != "0":
+				if v != "0" and v != "false":
 					if not out["routine"].has(n):
 						out["routine"][n] = []
 					if not routine in out["routine"][n]:
@@ -126,6 +137,19 @@ static func applica(e: Dictionary, nome: String, sl: Dictionary, desc: Dictionar
 						modo = "colpito"
 						rif = pz
 						break
+	# 01/12: lampi quando la pallina colpisce un pezzo («Pezzo_Hit» → FlashForMs): restano anche con un'altra regola
+	var lampi: Array = []
+	for lp in sl.get("lampi", {}).get(n, []):
+		var r := str(lp[0])
+		if r.ends_with("_hit"):
+			var pz := _pezzo(desc, r.trim_suffix("_hit"))
+			if pz != "":
+				lampi.append({"pezzo": pz, "durata": float(lp[1]) / 1000.0, "passo": maxf(0.02, float(lp[2]) / 1000.0),
+					"finale": 1 if str(lp[3]) in ["1", "true"] else 0})
+	e.erase("luce_lampi")
+	if not lampi.is_empty():
+		e["luce_lampi"] = lampi
+		e["luce_da_script"] = true
 	if modo == "":
 		return
 	e["luce_modo"] = modo

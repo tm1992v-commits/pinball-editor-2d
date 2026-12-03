@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 ## della libreria controlla che
 ##   1) si CREI (comando «aggiungi», lo stesso del clic nell'editor);
 ##   2) si VEDA davvero, nell'EDITOR e nel GIOCO (disegnato in una finestra vera: si contano i pixel cambiati rispetto
@@ -132,6 +133,29 @@ func _giocattoli() -> void:
 	p.esegui({"comando": "imposta", "id": r1["id"], "campo": "reagisce", "valore": "bumper"})
 	p.esegui({"comando": "imposta", "id": r1["id"], "campo": "anim", "valore": "salta"})
 	p.esegui({"comando": "imposta", "id": r2["id"], "campo": "sempre", "valore": "gira"})
+	# 0.37 (catalogo B2/B3): una nascosta finché non c'è il multiball, una che ruota di 90° al bumper e resta,
+	# una che si sposta di 40 mm alla fionda e torna dopo 0,3 s
+	var r3 := p.esegui({"comando": "aggiungi", "tipo": "decorazioni", "pos": [200, 650]})
+	var r4 := p.esegui({"comando": "aggiungi", "tipo": "decorazioni", "pos": [430, 650]})
+	var r5 := p.esegui({"comando": "aggiungi", "tipo": "decorazioni", "pos": [317, 750]})
+	var r6 := p.esegui({"comando": "aggiungi", "tipo": "decorazioni", "pos": [317, 850]})
+	# R5 (03/12): un'immagine legata a UN pezzo (reagisce_id). Le fionde dei muri il motore le segnala come
+	# «<id muro>#<n>» (un muro ha più tratti-fionda): la grafica deve riconoscere il pezzo anche con il «#n».
+	var r7 := p.esegui({"comando": "aggiungi", "tipo": "decorazioni", "pos": [317, 950]})
+	for r in [r3, r4, r5, r6, r7]:
+		p.esegui({"comando": "immagine", "id": r["id"], "file": _img_prova})
+	p.esegui({"comando": "imposta", "id": r3["id"], "campo": "mostra_modo", "valore": "multiball"})
+	for kv in [["reagisce", "bumper"], ["anim", "ruota"], ["muovi_angolo", PI / 2.0], ["muovi_tempo", 0.2], ["muovi_resta", 0.0]]:
+		p.esegui({"comando": "imposta", "id": r4["id"], "campo": kv[0], "valore": kv[1]})
+	for kv in [["reagisce", "fionda"], ["anim", "sposta"], ["muovi_spost", [40, 0]], ["muovi_tempo", 0.1], ["muovi_resta", 0.3]]:
+		p.esegui({"comando": "imposta", "id": r5["id"], "campo": kv[0], "valore": kv[1]})
+	# 0.37 (IMP-001): appare per un momento, 0,2 s dopo il bumper, per 0,3 s (come un lampo o una posa della fionda)
+	for kv in [["reagisce", "bumper"], ["anim", "appare"], ["muovi_ritardo", 0.2], ["muovi_tempo", 0.3]]:
+		p.esegui({"comando": "imposta", "id": r6["id"], "campo": kv[0], "valore": kv[1]})
+	# R5: legata alla fionda «muroprova» (il motore la segnala come «muroprova#0»): si sposta di 30 mm
+	for kv in [["reagisce", "fionda"], ["reagisce_id", "muroprova"], ["anim", "sposta"], ["muovi_spost", [30, 0]],
+			["muovi_tempo", 0.1], ["muovi_resta", 0.3]]:
+		p.esegui({"comando": "imposta", "id": r7["id"], "campo": kv[0], "valore": kv[1]})
 	var f := ProjectSettings.globalize_path("user://collaudo_giochi.tavolo")
 	p.salva_prova(f)
 	var d := FileTavolo.leggi(f)
@@ -149,13 +173,50 @@ func _giocattoli() -> void:
 	vp.add_child(vista)
 	vista.prepara(d, t, r)
 	await get_tree().process_frame
-	_prova(vista._giochi.size() == 2, "giocattoli: due immagini che si muovono nel gioco")
+	_prova(vista._giochi.size() == 7, "giocattoli: sette immagini che si muovono nel gioco")
+	var g6: Array = vista._giochi[5]
+	_prova(not g6[0].visible, "immagini: «appare per un momento» è nascosta prima del colpo")
 	var rot0: float = vista._giochi[1][0].rotation
 	await get_tree().create_timer(0.3).timeout
 	_prova(absf(vista._giochi[1][0].rotation - rot0) > 0.1, "giocattoli: quello «gira piano» gira")
 	t.evento.emit("bumper", str(rb["id"]), Vector2(317, 300))
 	await get_tree().process_frame
-	_prova(vista.giocattoli_in_moto() == 1, "giocattoli: colpito il bumper, salta solo quello che aspetta il bumper")
+	_prova(vista.giocattoli_in_moto() == 3, "giocattoli: colpito il bumper, reagiscono solo i tre che aspettano il bumper")
+	_prova(not g6[0].visible, "immagini: subito dopo il colpo non appare ancora (aspetta 0,2 s)")
+	await get_tree().create_timer(0.3).timeout
+	_prova(g6[0].visible, "immagini: dopo 0,3 s si vede")
+	await get_tree().create_timer(0.4).timeout
+	_prova(not g6[0].visible, "immagini: dopo il suo momento sparisce")
+	var g3: Array = vista._giochi[2]
+	var g4: Array = vista._giochi[3]
+	var g5: Array = vista._giochi[4]
+	_prova(not g3[0].visible, "immagini: quella «durante il multiball» è nascosta senza multiball")
+	r.multiball = true                    # la partita lo ricalcola ogni fotogramma: si controlla subito
+	vista._muovi_giocattoli(0.0)
+	_prova(g3[0].visible, "immagini: col multiball si vede")
+	r.multiball = false
+	await get_tree().create_timer(0.4).timeout
+	_prova(absf(g4[0].rotation - PI / 2.0) < 0.05, "immagini: al bumper ruota di 90° e resta (%.2f rad)" % g4[0].rotation)
+	t.evento.emit("bumper", str(rb["id"]), Vector2(317, 300))
+	await get_tree().create_timer(0.4).timeout
+	_prova(absf(g4[0].rotation) < 0.05, "immagini: il bumper dopo la riporta indietro")
+	var x0: float = g5[0].position.x
+	t.evento.emit("fionda", "", Vector2(200, 900))
+	await get_tree().create_timer(0.2).timeout
+	_prova(absf(g5[0].position.x - x0 - 40.0) < 1.0, "immagini: alla fionda si sposta di 40 mm")
+	await get_tree().create_timer(0.5).timeout
+	_prova(absf(g5[0].position.x - x0) < 1.0, "immagini: dopo 0,3 s torna al suo posto")
+	# R5: l'evento di un tratto-fionda arriva come «<pezzo>#<n>»: il giocattolo legato al pezzo deve reagire, e uno
+	# legato a un ALTRO pezzo no (prima nessuno dei due: il confronto era sull'id intero, «muroprova#0» ≠ «muroprova»)
+	var g7: Array = vista._giochi[6]
+	var x7: float = g7[0].position.x
+	t.evento.emit("fionda", "unaltromuro#0", Vector2(300, 950))
+	await get_tree().create_timer(0.15).timeout
+	_prova(absf(g7[0].position.x - x7) < 1.0, "immagini: la fionda di un ALTRO muro non muove quella legata a «muroprova»")
+	t.evento.emit("fionda", "muroprova#0", Vector2(317, 950))
+	await get_tree().create_timer(0.2).timeout
+	_prova(absf(g7[0].position.x - x7 - 30.0) < 1.5, "immagini: la fionda del muro «muroprova#0» muove quella legata a «muroprova»")
+	await get_tree().create_timer(0.4).timeout
 	vp.queue_free()
 
 ## Quanti pixel sono diversi tra due immagini (differenza sensibile in un canale qualsiasi).

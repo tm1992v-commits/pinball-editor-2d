@@ -6,16 +6,16 @@
 | Item | Value |
 |---|---|
 | Project | Pinball Editor 2D – Godot editor plugin |
-| Version | 0.36.0 (plugin) |
+| Version | 0.36.1 (plugin, released) · 0.37-dev in progress |
 | Godot | 4.7.2 (works from 4.5: the native library targets the 4.5 extension API) |
 | Licence | GPL-3.0-or-later (code), see `LICENSE` and `docs/LICENSING.md` |
-| Last update of this file | 2026-11-29 |
+| Last update of this file | 2026-12-02 |
 
 ## Status legend
 NOT_STARTED · PLANNED · IN_PROGRESS · IMPLEMENTED (works, not fully verified) · TESTED (automatic tests run and
 passed) · PARTIAL · BLOCKED · DEFERRED. TESTED does not mean that a human has play-tested it.
 
-## How this inventory was made (2026-11-29)
+## How this inventory was made (2026-11-29, updated 2026-12-01)
 Every feature below was checked against the code and against the automatic test suites, which were run for real
 (`docs/testing/TEST_MATRIX.md`). A feature counts as TESTED only if a test exercises its behaviour, not just because
 a button or a script exists. Physics features of the VPX engine are also compared with shots recorded in Visual
@@ -25,7 +25,7 @@ published: it is third-party content).
 ## Godot plugin
 | Feature | Status | Files | Tests | Limits / next |
 |---|---|---|---|---|
-| Install as an addon, enable/disable in Project Settings → Plugins | TESTED | `addons/pinball_editor_2d/plugin.cfg`, `plugin.gd` | `tests/test_plugin.gd` (enable, disable, re-enable in a clean project) | – |
+| Install as an addon, enable/disable in Project Settings → Plugins | TESTED | `addons/pinball_editor_2d/plugin.cfg`, `plugin.gd` | `tools/prova_plugin.sh` (enable, disable, re-enable in a clean project) | – |
 | "Pinball" main screen inside the Godot editor (full table editor) | IMPLEMENTED | `plugin.gd`, `editor/editor.tscn` | plugin test (screen created and freed) | the editor UI was written as a stand-alone window: some dialogs are large |
 | Autoloads (Parametri, Audio, Comandi) added/removed by the plugin | TESTED | `plugin.gd` | plugin test | – |
 | Project → Tools menu: play the open table, check it, guide | IMPLEMENTED | `plugin.gd` | – | – |
@@ -53,23 +53,25 @@ published: it is third-party content).
 |---|---|---|---|
 | Editor engine (Godot `RigidBody2D`, own rules) | TESTED | motore, fisica, collaudo | default for tables made in the editor |
 | VPX engine in GDScript (`motore_vpx/`): ball, static hit objects, flippers, plunger, spinners, gates, kickers, hit/drop targets, triggers, bumpers, slingshots, 1 ms step | TESTED | motore (VPX tests on a table built in the test), bench `tools/banco_vpx.tscn` | faithful translation of the GPL VPX files; see VPX_ENGINE_PORT.md |
-| VPX engine native part (C++ GDExtension `StaticiVPX`) | TESTED | bench: same numbers as GDScript on 48 of 50 shots | Linux x86_64, Windows x86_64, Android arm64 libraries; Raspberry Pi: GDScript fallback until built on the device |
-| Game on the VPX engine (`motore/tavolo_vpx.gd`) | TESTED | editor (switch), 5-minute automatic game | magnets, turntables and other table-script toys are not reproduced yet |
+| VPX engine native part (C++ GDExtension: `StaticiVPX`, whole engine `MotoreVPX` with the original GPL files of VPX) | TESTED | bench: same results as GDScript; pilot table 0.012 ms per game ms on a PC | used only when every part of the table is supported; Linux, Windows, Android arm64 libraries; Raspberry Pi: GDScript fallback until built on the device |
+| Game on the VPX engine (`motore/tavolo_vpx.gd`) | TESTED | editor (switch), 5-minute automatic game | magnets, turntables and other table-script toys are not reproduced yet. Since 2026-12-02: the next ball is born only when the plunger lane is free (LANE-001); engine data read in blocks and no Godot wall bodies (MEM-002) |
 
 ## Import and export
 | Feature | Status | Tests | Limits / next |
 |---|---|---|---|
 | VPX table converter (open "pack" format) | TESTED | editor | only tables you have the right to use |
-| Baked graphics import from our VPX 2D export (flat top view, moving-part sprites, lights from the table script) | TESTED | editor | lights are still images, light engine to rebuild |
+| Baked graphics import from our VPX 2D export (flat top view, moving-part sprites) | TESTED | editor | new layers of script-driven parts are baked but not used in game yet (IMP-001) |
+| Lights of imported tables drawn by Godot: light masks atlas ≤ 2048 px, VPX light logic `LuciVPX` (GPL `light.cpp`/`bulb.cpp`), general illumination as real lights, large lights and flashes | TESTED | editor, `tools/prova_luci_vpx.gd` | `LuciVPX` library built for Linux only so far (NAT-001) |
+| Import census (`editor/censimento_vpx.gd`, `tools/censimento.gd`): every part of the original table reported, MISSING with the reason | TESTED | editor | pilot table: 0 missing after the new bake |
 | Export PC / Linux ARM64 / Android / Windows | TESTED | rilascio 25 | – |
 | One-click VPX import (VPX → plugin) | PLANNED | – | needs a small VPX-side command; see ROADMAP |
 
 ## What is missing (honest list)
-- Light engine rebuilt in Godot (today baked light images).
+- Full use of the new bake layers in game and native show/hide and move-on-event actions (IMP-001); the full list of gaps is in `ELEMENT_CATALOGUE.md`.
 - Magnets, turntables and other table-script devices of VPX tables (the VPX script library is not GPL: they must be
   written by us and measured, never copied).
 - Speed on a real phone and on a Raspberry Pi 4 with the VPX engine: not measured yet.
-- Realistic pre-rendered pieces (see `docs/project/PROJECT_ROADMAP.md`, "Ultra-realistic 2D").
+- Realistic pre-rendered pieces (see `docs/project/ROADMAP.md`, "Ultra-realistic 2D").
 
 ## Last test run (real)
 See `REGRESSION_STATUS.md`.

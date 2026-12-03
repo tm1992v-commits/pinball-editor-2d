@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 ## PINBALL EDITOR 2D – plugin di Godot (0.36, 29/11/2026). GPLv3+.
 ## Cosa fa quando si attiva (Progetto → Impostazioni del progetto → Plugin → «Pinball Editor 2D»):
 ## - aggiunge una scheda «Pinball» nello schermo principale di Godot (accanto a 2D, 3D, Script, AssetLib) con l'editor

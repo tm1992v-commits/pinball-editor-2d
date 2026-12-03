@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 @tool
 ## SPINNER, CANCELLETTI E MOLLA DI VISUAL PINBALL X riscritti in GDScript (Pinball Editor 2D 0.36-dev, 29/11/2026, D-031).
 ##

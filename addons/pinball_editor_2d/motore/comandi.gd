@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 @tool
 ## Comandi (autoload "Comandi"): mappatura configurabile di tastiera, gamepad ed encoder USB (che di solito
 ## simulano una tastiera o un joystick HID: nessun accesso root richiesto). Le scelte si salvano in user://comandi.cfg.

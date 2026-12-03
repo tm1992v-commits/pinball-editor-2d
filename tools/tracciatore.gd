@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 ## delle traiettorie da qualsiasi punto, con velocità e forza scelte»). Senza finestra e più veloce del tempo reale:
 ## lancia la pallina dal punto scelto con la velocità scelta (anche N tiri con una piccola variazione d'angolo) sul
 ## motore VERO e scrive il percorso, la velocità, l'altezza e cosa ha colpito.

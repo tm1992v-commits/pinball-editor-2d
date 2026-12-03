@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 @tool
 ## Icone e anteprime del Pinball Editor 2D (v0.2, 24/11/2026): disegnate dal codice SOLO per l'interfaccia
 ## dell'editor (strumento, non grafica di gioco). BottoneIcona = pulsante con il disegno del pezzo e il nome sotto.

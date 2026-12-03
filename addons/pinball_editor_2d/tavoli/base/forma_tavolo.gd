@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 @tool
 ## FORMA DEL TAVOLO (Pinball Editor 2D v0.2, 24/11/2026): la sponda esterna, la corsia di lancio col canale curvo e la
 ## zona bassa collaudata (palette, fionde, grembiuli, corsie di ritorno, perno) generate da pochi numeri:

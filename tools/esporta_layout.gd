@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 ## Esporta il disegno di un tavolo in JSON (per il disegno dall'alto di controllo, tools/disegna_layout.py).
 ## Avvio: godot --headless --path . -s res://tools/esporta_layout.gd -- --tavolo=spazio --file=/percorso/layout.json
 extends SceneTree

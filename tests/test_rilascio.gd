@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 ## Prove del RILASCIO UFFICIALE (v0.26): sorgente pubblico (repository git locale al posto di GitHub), gioco compilato
 ## dal commit pubblicato, pacchetto completo e coerente, e i casi in cui il rilascio DEVE fermarsi.
 ## Uso: godot --headless --path . res://tests/test_rilascio.tscn   (servono git e i modelli di esportazione di Godot)

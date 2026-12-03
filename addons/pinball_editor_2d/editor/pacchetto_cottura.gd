@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 @tool
 ## PACCHETTO DI COTTURA: controllo e manifesto (Pinball Editor 2D 0.37-dev, 29/11/2026).
 ## Una cottura (cartella «<tavolo>_2d» scritta dall'esportazione 2D) diventa un PACCHETTO VERSIONATO:
@@ -119,6 +120,12 @@ static func verifica(cartella: String) -> Dictionary:
 			_voce(voci, PARZIALE, "editor2d.json", "non leggibile o senza forme d'urto: niente fisica VPX esatta")
 		else:
 			_voce(voci, OK, "editor2d.json", "%d forme d'urto" % (e["urti"] as Array).size())
+	# 4b) R4 (03/12/2026): misura dei tiri in VPX (misura2d.json): gravità del tavolo, movimento vero delle palette,
+	# spinte misurate di bumper e fionde. Se manca, i dati misurati non entrano nel tavolo e chi importa lo deve sapere.
+	if FileAccess.file_exists(cartella.path_join("misura2d.json")):
+		_voce(voci, OK, "misura2d.json", "misura dei tiri in VPX presente")
+	else:
+		_voce(voci, AVVISO, "misura2d.json", "manca: gravità misurata, movimento vero delle palette e spinte di bumper/fionde NON entrano nel tavolo (copiala nella cartella della cottura; grafica e forme d'urto non c'entrano)")
 	var r := _chiudi(voci, con_manifesto)
 	if con_manifesto:
 		r["origine"] = man.get("origine", {})

@@ -2,7 +2,8 @@
 
 *New here? Start from `START_HERE.md`. How the parts fit together: `project/ARCHITECTURE.md`.*
 
-A **Godot 4.7.2** project (GDScript), no external libraries. Measurements in **millimetres**.
+A **Godot 4.7.2** project (GDScript) with an optional native C++ library in `motore_cpp/` (build: `motore_cpp/README.md`).
+Measurements in **millimetres**.
 File and function names are in Italian (the project was born in Italian); comments are being translated over time.
 
 | Folder | What |
@@ -12,7 +13,7 @@ File and function names are in Italian (the project was born in Italian); commen
 | `interfaccia/` | score display (`hud.gd`) and menus (`menu_comune.gd`, `menu.gd`) |
 | `editor/` | the editor: `editor.gd` (interface), `progetto_editor.gd` (ALL commands, also for AI: `comandi_ai.tscn`), `vista_tavolo.gd`, `schede.gd`, `controlli_editor.gd`, `curve_editor.gd`, `piani.gd`, `esportazione.gd` (export), `rilascio.gd` (official release), `licenze_progetto.gd` (licences), `guida.gd` (built-in guide) |
 | `tavoli/base/` | template table: shapes (`forma_tavolo.gd`), tested lower area (`zona_bassa.tavolo`), rules of editor tables |
-| `tavoli/modelli/` | ready-made tables (rebuilt by `tools/crea_modelli` from the commands in `sorgenti/`) |
+| `tavoli/modelli/` | ready-made tables (rebuilt by `tools/crea_modelli.sh`) |
 | `tests/` | automatic tests (see `CONTRIBUTING.md`) |
 | `tools/` | tools: stuck-ball hunt, shot tracer, measurements, editor packages |
 

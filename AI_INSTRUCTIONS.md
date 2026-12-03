@@ -11,10 +11,11 @@ itself. They are an operational guide: they apply to whoever reads them, they ar
 
 ## Before changing anything
 0. Read **`docs/START_HERE.md`** and follow its session protocol (project memory in `docs/project/`: state,
-   decisions, tasks, handover). Update the memory at the end of the session.
+   decisions, tasks, handover). Update the memory at the end of the session. Never read `docs/project/history/`
+   unless the maintainer explicitly asks. Multi-agent work follows `docs/project/AGENT_WORKFLOW.md`.
 1. Read `LICENSE` (GPL-3.0-or-later), `COPYRIGHT.md`, `CREDITS.md`, `LICENSES/`.
 2. Read `CONTRIBUTING.md`, `docs/DEVELOPMENT.md` (architecture), `docs/RELEASE.md`.
-3. Check dependencies: Godot 4.7.2 only.
+3. Check dependencies: Godot 4.7.2 for development and tests (users: 4.5 or newer); native part: godot-cpp (MIT).
 4. Keep all attributions and copyright notices.
 
 ## While changing

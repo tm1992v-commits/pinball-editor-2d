@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 @tool
 ## AVVISO DI COPYRIGHT (GPL-3.0-or-later). Nomi e significato dei campi da Visual Pinball X, Copyright (C) 2000-2026 Visual Pinball development team and contributors, GPL-3.0-or-later
 ## (https://github.com/vpinball/vpinball, versione 10.9.0):

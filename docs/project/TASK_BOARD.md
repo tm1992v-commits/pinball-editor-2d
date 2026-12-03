@@ -1,52 +1,58 @@
-# Task board
+# Task board (open tasks only)
 
-One row per task, small enough to finish, test and document in one session. Status as in `PROJECT_STATE.md`.
-Prio: 1 = highest. "Needs OK" = the owner's go-ahead is required before starting (D-019, D-020).
+One row per task, small enough to finish, test and document in one session. Finished tasks are moved to
+`history/` (with date and result) at the end of the session. Prio: 1 = highest. "OK" = the owner's go-ahead is
+needed before starting (D-019, D-020).
 
-| ID | Title | M | Prio | Depends on | Files | Status | Done when | Result |
-|---|---|---|---|---|---|---|---|---|
-| MEM-001 | Create the permanent memory in `docs/` | M0 | 1 | – | `docs/**` | IMPLEMENTED | all files of `START_HERE` exist, filled with verified facts | 2026-11-26 |
-| MEM-002 | Wire the session protocol into AI instructions | M0 | 1 | MEM-001 | `AI_INSTRUCTIONS.md`, `CLAUDE.md`, `AGENTS.md` | IMPLEMENTED | instructions send agents to `START_HERE` | 2026-11-26 |
-| MEM-003 | Publish the memory on GitHub (needs OK) | M0 | 2 | MEM-001 | public repo | PLANNED | pushed, public tests green | |
-| GIT-001 | Branch + tag before each block (D-024) | M0 | 1 | owner OK on D-024 | – | IN_PROGRESS | block done on its branch, merged with green tests | branch `blocco-L-T`, tag `prima-blocco-L-T` (2026-11-26) |
-| ARC-001 | Document the full path of an element (editor → save → export → engine → physics → drawing) | M3 | 2 | – | `project/ARCHITECTURE.md` | IN_PROGRESS | path written with file and function names, checked in code | first version 2026-11-26 |
-| VPX-001 | Identify the exact VPX snapshot (commit) or take a pinned one (download needs OK) | M1 | 1 | – | `research/VPX_RESEARCH.md` | TESTED | commit hash recorded | commit `5779a6f`, 3007/3007 files identical (2026-11-26) |
-| VPX-002 | Generated per-file licence list of the snapshot (private tool, CSV in research) | M1/M2 | 1 | VPX-001 | `research/vpx_files_licences.csv` | TESTED | every `.cpp/.h/.fx/.glsl` classified A-E | 1563 files: A 906, B 11, C 389, E 257 (2026-11-26) |
-| VPX-003 | Component map: physics (`src/physics`) | M1 | 2 | VPX-002 | `research/VPX_COMPONENT_MAP.md` | RESEARCH | classes, data, algorithms, our target module | |
-| VPX-004 | Component map: parts (`src/parts`) | M1 | 2 | VPX-002 | same | RESEARCH | one row per part | |
-| VPX-005 | Component map: renderer, lights, shaders (ideas for 2D) | M1 | 3 | VPX-002 | same | RESEARCH | licence of shader files checked | |
-| VPX-006 | Component map: editor tools (GPL files of `src/ui/live/editor`) | M1 | 3 | VPX-002 | same | RESEARCH | tool list compared with ours | |
-| VPX-007 | Third-party libraries of VPX: inventory only (none to import) | M2 | 3 | – | `licensing/DEPENDENCY_LICENSES.md` | PLANNED | each library with its licence | list of folders done |
-| LIC-001 | Correct `CREDITS.md`: the VPX converter is based on VPX GPLv3+ format docs and field meanings | M2 | 1 | – | `CREDITS.md` | TESTED | text matches `SOURCE_PROVENANCE` | 2026-11-26 |
-| LIC-002 | SPDX headers in our source files (REUSE) | M2 | 3 | needs OK | `**/*.gd` (first line only) | PLANNED | `reuse lint` green locally | |
-| LIC-003 | Provenance guard: test fails if a source mentions an external project without a `SOURCE_PROVENANCE` row | M2 | 1 | – | `tests/` | TESTED | test in the suites, green | `tests/test_licenze.gd`, in CI, 5/5 (2026-11-26) |
-| LIC-004 | Local scan (REUSE / ScanCode, offline) | M2 | 3 | LIC-002 | – | PLANNED | report saved, no unknown licence | |
-| PHY-001 | Physics test list of `testing/PHYSICS_TESTS.md` §A: map to existing tests, add missing ones, log position/speed/collisions | M4 | 1 | – | `tests/test_motore.gd` | TESTED | 10 cases exist and pass | `tests/test_fisica.gd`, 27/27 (2026-11-26) |
-| PHY-002 | VPX flipper model (from GPLv3+ `hitflipper`) behind a switch, fixes D3 | M4 | 2 | PHY-001, VPX-003, OK | `motore/` | PLANNED | repeatability measured better, owner prefers it | |
-| PHY-003 | VPX collision response (from GPLv3+ `collide`) | M4 | 2 | PHY-002 | `motore/` | PLANNED | same as above | |
-| PHY-004 | Measure 240 vs 480/1000 steps/s (accuracy vs time per frame) | M4 | 2 | PHY-001, PERF-001 | – | PLANNED | decision D-025 closed | |
-| PHY-005 | Physical materials as data (rubber, metal, plastic, wood…) | M4/M7 | 3 | PHY-003 | `motore/`, `editor/` | PLANNED | material changes elasticity/friction, tested | |
-| PHY-006 | Split `tavolo_fisico.gd` (1658 lines) into piece modules | M4 | 4 | PHY-003 | `motore/` | DEFERRED | no behaviour change, all tests green | |
-| RMP-001 | Map the 7 mandatory test tables (`PHYSICS_TESTS` §B) to existing crossing tests; add missing | M5 | 2 | – | `tests/` | PLANNED | 7 tables exist, ball completes each path | |
-| RMP-002 | Show the connection graph (entry/exit, levels) in CHECK | M5 | 3 | – | `editor/incroci.gd` | PLANNED | broken links reported | |
-| RMP-003 | Owner play test of crossings and moving bar | M5 | 2 | – | – | PLANNED (owner) | owner's verdict recorded | |
-| ELM-001 | Element matrix: each piece × 9 module conditions | M6 | 2 | – | `testing/TEST_MATRIX.md` §C | PLANNED | gaps listed as tasks | |
-| ELM-002 | B2: our ready-made tables in place of the VPX ones (blank, stripped, example, light sequences) | M6 | 2 | OK | `tavoli/modelli/` | TESTED | in the New window, played, 0 stuck balls | «Solo zona bassa» and «Classico» existed; new «Dimostrativo» (`demo`) and «Luci» (`luci`), 0/600 and 0/300 stuck (2026-11-26) |
-| ELM-003 | B5: ball trough, light sequences, flashers, timers | M6/M9 | 3 | OK | `motore/`, `editor/` | PLANNED | 9 conditions met | |
-| GFX-001 | Graphic profiles Performance / Balanced / Quality | M7/M11 | 2 | PERF-001 | `grafica/` | PLANNED | measured cost difference | |
-| GFX-002 | Glass layer: baked reflections, highlights, scratches, decals, adjustable | M7 | 3 | GFX-001 | `grafica/` | PLANNED | ball always readable, cost measured | |
-| GFX-003 | Visual materials linked to physical ones | M7 | 3 | PHY-005 | `grafica/` | PLANNED | | |
-| GFX-004 | Flashers, glow, simulated bloom with additive baked sprites | M7 | 3 | GFX-001 | `grafica/` | PLANNED | | |
-| EDT-001 | Write `docs/EDITOR_FEATURES.md`: every editor tool, checked against the brief list (copy, paste, distribute, snap, guides, coordinates…) | M8 | 3 | – | `docs/` |
-| DOC-001 | Write `docs/PHYSICS.md` and `docs/RENDERING.md` from the code (how physics and drawing really work) | M3 | 3 | ARC-001 | `docs/` | PLANNED | checked against the code | | PLANNED | missing tools become tasks | |
-| EDT-002 | Properties grouped by category (General, Transform, Physics, Collision, Material, Light, Animation, Audio, Events, Advanced) | M8 | 3 | EDT-001 | `editor/schede.gd` | PLANNED | | |
-| EXP-001 | CHECK covers the full export list (missing properties, broken links, bad geometry, missing textures, unlinked events…) | M10 | 2 | – | `editor/esportazione.gd` | PLANNED | one test per check | |
-| EXP-002 | Windows export preset | M10 | 3 | – | `export_presets.cfg` | PLANNED | build starts on Windows (Wine/PortProton) | |
-| PERF-001 | Performance monitor: avg/min FPS, 1 % low, frame time avg/p95/p99, stutter, physics time, collisions, render/CPU time, RAM, lights, objects | M11 | 1 | – | `motore/` | TESTED | report file from a real game | monitor extended + JSON; PC run (2026-11-26) |
-| PERF-002 | Benchmark tables 1-5 (simple, medium, complex, graphics, stress) | M11 | 2 | – | `tavoli/benchmark/` | TESTED | five tables play automatically | 5 tables, 0/300 stuck each, PC numbers in BENCHMARKS (2026-11-26) |
-| PERF-003 | Benchmark on the reference phone, real play, test build without ads (needs OK) | M11 | 2 | PERF-001/002 | `testing/BENCHMARKS.md` | PLANNED | numbers recorded | |
-| PERF-004 | Benchmark on Raspberry Pi 4 | M11 | 3 | hardware | – | BLOCKED | | hardware not available |
-| REL-001 | Update the public source (needs OK) | M12 | 2 | – | public repo | PLANNED | | |
-| REL-002 | New Windows and Linux builds on Releases, remove old releases 0.26.1/0.26.2 (OK given) | M12 | 3 | REL-001 | – | PLANNED | builds tried | |
-| REL-003 | Full backup to external disk + check, list of old backups (OK before deleting) | M12 | 2 | – | – | PLANNED | | |
-| DBT-001 | Tests leave 20 leaked objects / 2 resources at exit (mattoncini) | – | 4 | – | `tests/` | PLANNED | clean exit | seen 2026-11-26 |
+**Assigned / files** is the lock column: before giving a task to an agent, the lead writes the agent and the files
+it may change. Two tasks that share a file never run at the same time (`AGENT_WORKFLOW.md`).
+
+## Current plan (order decided with the owner on 2026-12-01)
+Order of work (reorganised with the owner on 2026-12-02): **A** runs well on phone and Pi (Android export defects from the owner, weight check PERF-007b, phone measurement; PERF-007a, MEM-002 and LANE-001 done 2026-12-02) → **B** nothing missing from VPX (IMP-005, IMP-004, SCR-001, MAG-001/TT-001/IMP-003/FLS-001) → **C** measured equal to VPX (reference photos, CMP-001, BEN-001, PHY-004) → **D** finishing (FX-001, elements from images) → **E** one-click import, guide, LIC-005, REL-001. Row codes T*/B* refer to `ELEMENT_CATALOGUE.md`.
+
+| ID | Title | Prio | Depends on | Status | Done when | Assigned / files |
+|---|---|---|---|---|---|---|
+| IMP-004 | Script parts still "fermo": parts changed through collections (`for each`), slingshot arm frames, image swaps (B7); new bakes with script layers for the other study tables | 2 | IMP-001 (done) | PLANNED | study tables: "fermo" only for parts shown by table rules (→ SCR-001) | – |
+| SCR-001 | Script coverage report, our own parser, recognisers in catalogue order: light state (B1) → light sequences (B5) → flashes (B6) → kick values (B11) → lock/multiball (B12) → rules (B15). Scripts never executed | 1 | CAT-001 (done) | PLANNED | pilot table: nothing recognisable left out | – |
+| CMP-001 | Automatic comparison with VPX reference photos (same states), difference per zone; tune only where it is large | 2 | IMP-001 | PLANNED | differences under the measured threshold or explained | – |
+| MAG-001 | Magnets: VPX's magnet code (`core.vbs`, `cvpmMagnet`) is NOT GPL and is never used: observe and measure magnet and ball in VPX (strength, radius, grab, release), then write OUR OWN code in both the editor engine and the VPX engine (B9) | 2 | IMP-001 | PLANNED | magnet bench green | – |
+| TT-001 | Turntable field (spins the ball): VPX's `cvpmTurntable` is NOT GPL and never used; measured against VPX, our own code in both engines; native design + import (B10) | 3 | MAG-001 | PLANNED | turntable bench green | – |
+| IMP-003 | Raised playfields from VPX (walls placed on another wall, today skipped) (T4) | 3 | IMP-001 | PLANNED | a study table with a raised playfield imports it and the ball can reach it | – |
+| FLS-001 | Native **flasher** piece: light + image + glow, flashed by events (T3, B6; old GFX-004) | 3 | IMP-001 | PLANNED | piece in design + import + test | – |
+| PERF-007 | **Second half**: weight check in CHECK (traffic light for lights, layers, hit shapes, images, memory) so owner tables are born within the phone/Pi budget. First half DONE 2026-12-02 (light direction 2.25 → 1.3 ms per update on the PC; phone not measured yet) | 1 | PERF-006 (done) | IN_PROGRESS | CHECK shows the weight; phone 60 FPS with 1% worst < 20 ms | – |
+| LANE-002 | Owner: in old versions the launched ball hit the top of the lane and came back (not in the original VPX table); not checked on the current build. PC test: 1 ball of ≈ 49 full-power launches fell back onto the plunger | 2 | LANE-001 (done) | PLANNED | record the shot in VPX and compare with the same shot here; find where it bounces | – |
+| MEM-003 | Table file: text in the project (readable), BINARY in the games exported through Godot (owner's decision 2026-12-02); removes the 207 MB peak when reading the 16 MB text file | 2 | – | DECIDED, NOT STARTED | peak and start-up time measured lower | – |
+| PERF-007b | Table weight check. **Editor side DONE 2026-12-02** (CHECK shows traffic lights for memory, lights, images on the playfield, hit shapes + one-line summary `ControlliEditor.riassunto_peso`; pilot table green). **VPCommunity side open** (same summary in the export, owner's decision): needs the same counts written by Export2D (C++) | 1 | PERF-007a (done) | IN_PROGRESS | the VPCommunity export prints the same summary | – |
+| CFG-001 | The game settings file (`config/gioco.cfg`) is not in the Android package (export filter `config/*.cfg` points to the wrong folder): the game uses the defaults written in the code | 2 | – | PLANNED | the exported game reads its settings | – Warning found 2026-12-02: `config/gioco.cfg` holds values different from the code defaults (gravity 795, flipper curves, `qualita=bassa`, 720 sheet…); once it is packaged the phone behaviour CHANGES, so measure on the phone before and after (do it together with the owner's next test) |
+| IMP-005 | (**owner said YES 2026-12-02**) **Choose what to import** (owner 2026-12-02): one import window with ticks — table shape, piece families (walls, rubbers, ramps and wire ramps, targets, kickers, flippers, bumpers, spinners, gates, sensors, plunger), VPX physics data (VPX engine), baked graphics (playfield, moving parts, ball), lights, script parts → image actions; e.g. physics and objects without any image. Today: «Tavolo di VPX» (shapes, no images, editor engine only) and «Grafica cotta» are already two separate imports. Split decided with the owner: VPCommunity bakes EVERYTHING, each family as its own labelled layer/images (needs: ramps, wire ramps, plastics and the bare playfield as separate layers; moving parts are already separate); the editor chooses what to take. Owner's use cases (2026-12-02): design his own table in VPCommunity and continue it later in the editor; take only the measurements; take only one family (e.g. bumpers). Needs: re-import of chosen families without losing the editor changes; warning when pieces edited in the editor no longer match the baked VPX physics (until editor pieces can be converted to VPX shapes) | 2 | – | PLANNED (owner's OK to start) | each tick imports only its part; a table imported without graphics plays with the editor look and, if chosen, the VPX engine | – |
+| IMP-002 | One-click "Import VPX table" guided procedure | 3 | IMP-001 | PLANNED | works on a table never imported before | – |
+| DOC-002 | Guide and manual updated; owner's play test on the pilot table | 3 | IMP-002 | PLANNED | owner's OK | – |
+| LIC-005 | Full licence audit of this project, file by file (GDScript, C++, libraries, images, sounds, fonts, tables, tools), like the VPX audit | 1 before release | – | PLANNED | report with method and provenance register | – |
+| REL-001 | Update the public source and release (**OK**) | 3 | LIC-005 | PLANNED | pushed, public CI green | – |
+
+## Engine and tools leftovers
+| ID | Title | Prio | Status | Done when |
+|---|---|---|---|---|
+| BEN-001 | VPX bench: reset parts and random state between shots; VPX measuring mode writes the random state at each shot start | 3 | PLANNED | bench repeatable |
+| FX-001 | Light effects: reflections, specular point, ball shadow, contained glows, levels off/min/normal, 60 FPS on phone and Pi | 3 | PLANNED | measured on PC, then phone (OK) |
+| PHY-004 | Editor engine: measure 240 vs 480/1000 steps/s (D-025) | 3 | PLANNED | D-025 closed |
+| PERF-004 | Benchmark on Raspberry Pi 4 | 4 | BLOCKED (no hardware) | numbers recorded |
+
+## Editor and quality (when the plan above leaves room)
+| ID | Title | Prio | Status |
+|---|---|---|---|
+| ARC-001 | Document the full path of an element (editor → save → export → engine → drawing) in `ARCHITECTURE.md` | 3 | IN_PROGRESS |
+| EXP-001 | CHECK covers the full export list (missing properties, broken links, bad geometry, missing textures) | 3 | PLANNED |
+| EDT-002 | Properties grouped by category in the panel | 4 | PLANNED |
+| GFX-001…003 | Graphic profiles, glass layer, visual materials (see `history/` for the original rows; GFX-004 flashers → FLS-001) | 4 | PLANNED |
+| RMP-001/002 | Mandatory multilevel test tables; connection graph in CHECK | 4 | PLANNED |
+| RMP-003 | Owner play test of crossings and moving bar | 4 | PLANNED (owner) |
+| LIC-002/004 | SPDX headers (OK) and offline licence scan | 3 | PLANNED |
+| DBT-001 | Mission tests leave 20 objects / 2 resources at exit | 4 | PLANNED |
+| GIT-001 | Branch + tag before each block (D-024) | 2 | IN_PROGRESS |
+
+Future, only after the editor is complete (owner, 2026-11-29): VPX engine also for tables drawn in the editor
+(converter of editor pieces to VPX pieces). Elements from an image (owner's brief of 2026-11-24): after the catalogue.
+
+| DEF-0212 | Owner defects 02/12: slingshots, light disc, ball above/below (height map), spinners, gates, rollovers (editor side), one threshold, honest census | done (see NEXT_SESSION) | tests: `TEST_MATRIX.md` |
+| DEF-0212b | Open from the same session: new APK for the phone, G6 script-changed ramps/walls, 3 script pieces not recognised, photo check of rollovers in a real game | open | owner OK for the APK given in chat |

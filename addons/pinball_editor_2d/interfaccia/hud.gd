@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 @tool
 ## Tabellone semplice e neutro: punti, pallina, record, messaggi, missioni. (La grafica a tema arriva nella Fase 7.)
 class_name Hud

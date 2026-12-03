@@ -338,6 +338,24 @@ Prova pronta: **Apri → Prova_piano_rialzato**.
 - Una rampa che **finisce dentro una buca** ci lascia la pallina.
 - Sposti via una rampa: il collegamento si toglie da solo.
 
+## 7an. NOVITÀ 0.37 – IMMAGINI CHE APPAIONO, SPARISCONO, GIRANO E SI SPOSTANO
+Scegli un'**Immagine sul piano** (con la sua immagine) e guarda il pannello:
+- **QUANDO SI VEDE IN GIOCO**: le stesse scelte delle luci. Esempi: «durante il multiball» (appare solo nel
+  multiball), «missione in corso», «pezzo già colpito in questa pallina». Con le scelte che lampeggiano, l'immagine
+  lampeggia. «sempre visibile» = come prima.
+- **Giocattolo: si muove quando…** + **come si muove**: due modi nuovi.
+  - **ruota di un angolo**: gira di quanto scrivi in «Ruota di un angolo: di quanto» (es. un braccio che si alza);
+    in modalità PRO puoi spostare il **perno** (il punto su cui gira).
+  - **si sposta**: va avanti di quanto scrivi in «Si sposta: di quanto» (destra, giù, in mm).
+  - **Tempo del movimento**: quanto ci mette ad arrivare. **Torna indietro dopo**: dopo quanti secondi torna al suo
+    posto; con 0 resta lì e il colpo dopo la riporta indietro.
+Nell'editor l'immagine si vede sempre ferma: prova con ▶ GIOCA.
+Altre scelte nuove: **appare per un momento** (si vede solo per «Tempo del movimento» secondi, dopo «dopo quanto»,
+quando succede la cosa scelta: lampi, pose della fionda); in PRO la **velocità** di «gira piano», **segue la
+paletta** (es. la copertura della paletta) e più pezzi separati da virgola in «…solo per il pezzo».
+Quando importi un tavolo di VPX, i pezzi che lo script fa lampeggiare, girare, tremare o seguire le palette diventano
+da soli immagini con queste scelte: le puoi cambiare come le altre.
+
 ## 7al. NOVITÀ 0.32
 - **Passa il mouse sulle icone della barra di sinistra**: per ogni pezzo compare COS'È, COSA FA nel gioco e COME
   CONVIENE USARLO (misure e consigli). Vale anche per Seleziona, Traccia tiro e Righello.

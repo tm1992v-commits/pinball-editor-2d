@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 ## Converte un tavolo scritto in GDScript (tavoli/NOME/layout_NOME.gd) in un file JSON del Pinball Editor 2D e
 ## controlla che, riletto, sia identico. Uso: godot --headless --path . -s res://tools/converti_tavolo.gd -- --tavolo=spazio --file=/percorso/tavolo.json
 extends SceneTree

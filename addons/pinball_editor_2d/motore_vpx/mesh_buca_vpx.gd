@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 @tool
 ## MESH D'URTO DELLA BUCA (KICKER) DI VISUAL PINBALL X — Pinball Editor 2D 0.36-dev, 29/11/2026, D-031.
 ##

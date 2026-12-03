@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 @tool
 ## TESTI DEL TABELLONE in italiano o inglese (Pinball Editor 2D v0.13, 24/11/2026). La lingua si sceglie per tavolo
 ## nell'editor (desc["lingua"] = "it" | "en"); main.gd la imposta all'avvio. Il testo italiano è la chiave: se manca

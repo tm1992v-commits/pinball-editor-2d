@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 ## LICENCE GUARD (task LIC-003, 26/11/2026). Fails when a source file names an external pinball project or carries a
 ## foreign licence header without being listed in docs/licensing/SOURCE_PROVENANCE.md.
 ## Rule of the project: an unverified external source is BLOCKED (docs/licensing/LICENSE_AUDIT.md).

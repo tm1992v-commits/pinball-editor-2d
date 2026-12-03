@@ -1,4 +1,5 @@
 #!/bin/bash
+# SPDX-License-Identifier: GPL-3.0-or-later
 # Configures the OFFICIAL repository on GitHub (run once by the lead maintainer, after the first push):
 # protection of the main branch (pull request + approving review + passing tests required, no force push).
 # Needs the GitHub CLI logged in: gh auth login. Usage: tools/configura_github.sh OWNER/REPO

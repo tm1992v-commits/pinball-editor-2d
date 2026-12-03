@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-or-later
 """Builds the ready-to-use Pinball Editor 2D packages for WINDOWS and LINUX (for the GitHub release).
 
 Each package = the official Godot 4.7.2 editor binary (MIT licence, downloaded from the official Godot release and

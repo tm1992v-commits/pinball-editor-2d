@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 @tool
 ## File del tavolo (Pinball Editor 2D, 23/11/2026): il tavolo descritto a numeri (mm) salvato e riletto SENZA perdite.
 ## Formato: testo leggibile di Godot (`var_to_str`, lo stesso dei file .tres): simile al JSON, ma vettori, colori, interi e

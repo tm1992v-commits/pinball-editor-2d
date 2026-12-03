@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 // Pinball Editor 2D - OUR OWN minimal vertex type named by VPX math/matrix.h (mesh transform helpers, unused by the
 // physics). Field names taken from how matrix.h uses them. No renderer. GPL-3.0-or-later.
 #pragma once

@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 @tool
 ## stesso titolare). Una classifica per tavolo, salvata in user://classifica_<nome del tavolo>.cfg.
 ## Si spegne dal tavolo con desc["classifica"] = false (resta solo il record, come prima).

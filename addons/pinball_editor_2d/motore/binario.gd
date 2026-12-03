@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 @tool
 ## AVVISO DI COPYRIGHT (GPL-3.0-or-later). Le regole fisiche delle rampe (rotolamento 5/7, attrito di Coulomb, attrito
 ## sulla parete nelle curve) sono riscritte dal codice di Visual Pinball X, Copyright (C) 2000-2026 Visual Pinball development team and contributors, GPL-3.0-or-later

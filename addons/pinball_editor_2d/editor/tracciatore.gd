@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 @tool
 ## TRACCIATORE (Pinball Editor 2D v0.9.5): lancia tools/tracciatore.tscn senza finestra sul tavolo di prova e legge il
 ## risultato. Lo usano il mouse (strumento «Traccia») e l'AI (comando "traccia"): stessi tiri, stesso motore.

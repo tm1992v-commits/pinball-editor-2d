@@ -7,6 +7,7 @@ libreria_elementi/
 dist/
 *.tmp
 motore_cpp/godot-cpp/
+motore_cpp/godot-cpp-10/
 *.o
 *.os
 .sconsign.dblite

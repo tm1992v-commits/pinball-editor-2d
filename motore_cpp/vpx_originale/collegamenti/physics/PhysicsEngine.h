@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 // Pinball Editor 2D - OUR OWN minimal physics engine interface, only what the GPL VPX hit objects and ball call
 // (contacts, gravity, profile, table difficulty, callbacks). The real loop is ours. GPL-3.0-or-later.
 #pragma once

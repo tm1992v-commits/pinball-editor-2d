@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 @tool
 ## SIMULATORE DI REGOLE (Pinball Editor 2D v0.16, PROGETTO §D.8): prova le missioni senza giocare. Si «premono»
 ## i pezzi con un clic (come se la pallina li colpisse) e si vedono punti, missioni, messaggi del tabellone e luci.

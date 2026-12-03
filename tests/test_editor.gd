@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 ## Prove automatiche del Pinball Editor 2D (v0.1): comandi, annulla/ripristina, salvataggio e riapertura, controlli.
 ## Uso: godot --headless --path . res://tests/test_editor.tscn
 extends Node
@@ -127,6 +128,14 @@ func _ready() -> void:
 	var big := Image.create(2400, 600, false, Image.FORMAT_RGBA8)
 	qp.desc["immagini"] = {"grande": Marshalls.raw_to_base64(big.save_png_to_buffer())}
 	var pz1 := ControlliEditor.peso(qp.desc)
+	# 02/12 (PERF-007b): semafori per luci, immagini sul piano, forme d'urto; lo stesso riassunto per l'esportazione di VPCommunity
+	var pz2_desc := {"inserti": [], "luci_grandi": [], "decorazioni": [], "dimensioni": Vector2(514, 1142), "vpx_motore": {"formato": 2, "urti": [{"n": 100000}]}}
+	for i_l in 300:
+		pz2_desc["inserti"].append({"id": "l%d" % i_l, "luce_vpx": {"intensita": 1.0}})
+	var pz2 := ControlliEditor.peso(pz2_desc)
+	_prova("peso: 300 luci = giallo, 100000 forme d'urto = giallo, immagini sul piano verdi, giudizio generale giallo",
+		pz2["luci"] == 300 and pz2["semafori"]["luci"] == "pesante" and pz2["forme_urto"] == 100000 and pz2["semafori"]["forme_urto"] == "pesante"
+		and pz2["semafori"]["immagini_sul_piano"] == "bene" and pz2["giudizio_generale"] == "pesante" and ControlliEditor.riassunto_peso(pz2).contains("GIALLO"))
 	_prova("peso: legge la misura dell'immagine e segnala oltre 2048 px", pz1["grandi"].size() == 1 and absf(pz1["immagini"] - 2400.0 * 600.0 * 4.0 / 1048576.0) < 0.01)
 	# v0.18.1: tiri di riferimento
 	var qt := ProgettoEditor.new()
@@ -427,8 +436,54 @@ func _ready() -> void:
 	var mz := ImportaVPX.mezze_rampa({"width_bottom": 130.0, "width_top": 60.0})
 	_prova("v0.34 VPX: pareti della rampa larghe come in VPX, si stringono verso la fine (%s)" % str(mz),
 		absf(float(mz[0][1]) - 130.0 * ImportaVPX.MM * 0.5) < 0.01 and absf(float(mz[1][1]) - 60.0 * ImportaVPX.MM * 0.5) < 0.01)
+	# G6-G: una rampa sospesa disegnata AL CONTRARIO in VPX viene girata (`punti.reverse()`): la sua quota d'inizio
+	# MISURATA deve seguire il punto d'inizio vero (lì in VPX c'era l'ultimo punto, a height_top), altrimenti a ogni
+	# rigenerazione l'editor la riporta a height_bottom (17-27 mm più in basso) e la stacca dalla rampa che prosegue
+	var g6_dir := ProjectSettings.globalize_path("user://prova_vpx_pack_g6g")
+	DirAccess.make_dir_recursive_absolute(g6_dir.path_join("parts"))
+	var g6_scrivi := func(n: String, d: Dictionary) -> void:
+		var g6_f := FileAccess.open(g6_dir.path_join(n), FileAccess.WRITE)
+		g6_f.store_string(JSON.stringify(d))
+		g6_f.close()
+	var g6_dp := func(pts: Array) -> Array:
+		return pts.map(func(q): return {"center": {"x": q[0], "y": q[1]}, "smooth": false, "slingshot": false})
+	g6_scrivi.call("manifest.json", {"$type": "manifest", "name": "Rampa al contrario"})
+	g6_scrivi.call("table.json", {"$type": "table", "left": 0, "top": 0, "right": 952, "bottom": 2162})
+	g6_scrivi.call("parts/LeftFlipper.json", {"$type": "flipper", "center": {"x": 278, "y": 1803}, "flipper_radius_max": 130, "base_radius": 21.5})
+	g6_scrivi.call("parts/RightFlipper.json", {"$type": "flipper", "center": {"x": 596, "y": 1803}, "flipper_radius_max": 130, "base_radius": 21.5})
+	# rampa «Alta»: da terra (height_bottom 0) sale a 100 unità VPX (54 mm) e finisce a (300,700)
+	g6_scrivi.call("parts/Alta.json", {"$type": "ramp", "width_bottom": 130, "width_top": 130, "height_bottom": 0, "height_top": 100,
+		"dragpoints": g6_dp.call([[300, 900], [300, 700]])})
+	# rampa «Rovescia»: sospesa (min 50 unità), disegnata al contrario: il suo ULTIMO punto (300,700) è dove finisce Alta,
+	# alla quota di height_top (100 unità = 54 mm); il suo PRIMO punto è in basso (50 unità = 27 mm)
+	g6_scrivi.call("parts/Rovescia.json", {"$type": "ramp", "width_bottom": 130, "width_top": 130, "height_bottom": 50, "height_top": 100,
+		"dragpoints": g6_dp.call([[500, 500], [400, 600], [300, 700]])})
+	var g6_q := ProgettoEditor.new()
+	var g6_r := g6_q.esegui({"comando": "importa_vpx", "file": g6_dir})
+	var g6_b: Dictionary = g6_q.pezzo("rovescia")
+	_prova("G6-G VPX: rampa disegnata al contrario girata — inizio a %.0f mm e fine a %.0f mm, quota MISURATA %.0f mm (height_bottom del pack = 27 mm: non deve restare quella)" % [
+		float(g6_b.get("punti", [Vector3.ZERO])[0].z) if not g6_b.is_empty() else -1.0,
+		float(g6_b["punti"][(g6_b["punti"] as Array).size() - 1].z) if not g6_b.is_empty() else -1.0,
+		float(g6_b.get("z_inizio_prop", -1.0))],
+		g6_r["ok"] and not g6_b.is_empty() and absf(float(g6_b["punti"][0].z) - 54.0) < 1.0 and absf(float(g6_b.get("z_inizio_prop", 0.0)) - 54.0) < 1.0)
+	PianiRialzati.genera(g6_q.desc)
+	var g6_d: Dictionary = g6_q.pezzo("rovescia")
+	_prova("G6-G VPX: rigenerando il tavolo la rampa rovesciata resta alta e collegata (inizio %.0f mm, «alta» prosegue in «%s»)" % [
+		float(g6_d.get("punti", [Vector3.ZERO])[0].z) if not g6_d.is_empty() else -1.0, str(g6_q.pezzo("alta").get("prosegue_in", ""))],
+		not g6_d.is_empty() and absf(float(g6_d["punti"][0].z) - 54.0) < 1.0 and str(g6_q.pezzo("alta").get("prosegue_in", "")) == "rovescia")
+	# 2) generare due volte di fila lo stesso tavolo importato deve dare le stesse quote (nel gioco l'editor rigenera a
+	# ogni modifica: con la misura sbagliata la seconda generazione riportava la rampa a height_bottom). Si parte
+	# dall'importazione pura, senza la generazione che fa già il comando dell'editor.
+	var g6_desc := LayoutBase.descrizione("classica")
+	ImportaVPX.converti(ImportaVPX.leggi(g6_dir), g6_desc)
+	PianiRialzati.genera(g6_desc)
+	var g6_p1: Array = g6_desc["rampe"].map(func(r): return var_to_str(r["punti"]))
+	PianiRialzati.genera(g6_desc)
+	var g6_p2: Array = g6_desc["rampe"].map(func(r): return var_to_str(r["punti"]))
+	_prova("G6-G VPX: generare due volte lo stesso tavolo importato dà le stesse quote (la rampa rovesciata non scende più)", g6_p1 == g6_p2)
 	_prove_copertura_vpx()
 	_prove_motore_fisico()
+	_prove_pallina_nascosta()
 	# v0.34: grafica cotta da VPX (cottura finta scritta qui: vista dall'alto, 1 unità VPX = 0,5 px, spostata di 10 px)
 	var ck_dir := ProjectSettings.globalize_path("user://prova_cottura_2d")
 	DirAccess.make_dir_recursive_absolute(ck_dir)
@@ -482,6 +537,19 @@ func _ready() -> void:
 		and absf(float(vx_q.desc.get("raggio_pallina", 0)) - (25.0 * ImportaVPX.MM - ImportaCottura.TOLLERANZA_VPX)) < 0.001)
 	_prova("v0.34 editor2d.json: solo il varco da 49,9 è «giusto giusto» (non quello stretto né quello in alto)", (vx_q.desc.get("vpx_varchi_stretti", []) as Array).size() == 1
 		and str(vx_q.desc["vpx_varchi_stretti"][0][2]) + str(vx_q.desc["vpx_varchi_stretti"][0][3]) == "AB")
+	# R4 (03/12): la misura dei tiri (misura2d.json) non c'è in questa cottura: l'importazione lo dice CHIARO, e la
+	# stessa frase finisce nel DIARIO del progetto (nessun dato perso in silenzio)
+	_prova("R4 cottura senza misura dei tiri: l'importazione nomina misura2d.json e dice cosa non entra nel tavolo",
+		"misura2d.json" in str(ck_r2.get("messaggio", "")) and "ATTENZIONE" in str(ck_r2.get("messaggio", ""))
+		and "gravità misurata" in str(ck_r2.get("messaggio", "")))
+	var di_dir := ProjectSettings.globalize_path("user://prova_diario_misura")
+	DirAccess.make_dir_recursive_absolute(di_dir)
+	vx_q.cartella = di_dir
+	var di_r := vx_q.esegui({"comando": "importa_cottura", "cartella": ck_dir})
+	var di_testo := FileAccess.get_file_as_string(di_dir.path_join("diario.txt"))
+	_prova("R4 cottura senza misura dei tiri: la riga del DIARIO nomina misura2d.json (diario: %d caratteri)" % di_testo.length(),
+		di_r["ok"] and di_testo.contains("misura2d.json") and di_testo.contains("ATTENZIONE"))
+	vx_q.cartella = ""
 	vx_q.esegui({"comando": "annulla"})
 	DirAccess.remove_absolute(ck_dir.path_join("editor2d.json"))
 	var ck_prosp := ck_vp.duplicate()
@@ -525,6 +593,76 @@ func _ready() -> void:
 	LuciScriptVPX.applica(ls_mano, "LTarget", ls, ls_desc)
 	_prova("v0.34 luci dallo script: la regola scelta a mano non si tocca", ls_mano["luce_modo"] == "missione_fatta")
 	_prova("v0.34 pallina: immagine messa dallo script del tavolo (BallImage)", LuciScriptVPX.immagine_pallina(ls_dir) == "ball")
+	# 01/12: lampi «FlashForMs luce, durata, passo, finale» in «Pezzo_Hit» -> lampo quando il pezzo è colpito
+	ls_scrivi.call("script.vbs", "Sub T1_Hit\n  FlashForMs LLampo2, 1000, 50, 0 ' lampo\nEnd Sub\nSub Interno_Timer\n FlashForMs LLampo2, 500, 50, 0\nEnd Sub\n" +
+		"Sub FlashForMs(MyLight, TotalPeriod, BlinkPeriod, FinalState)\nEnd Sub\n")
+	var lf_sl := LuciScriptVPX.analizza(ls_dir)
+	var lf_e := {"id": "llampo2"}
+	LuciScriptVPX.applica(lf_e, "LLampo2", lf_sl, ls_desc)
+	var lf_l: Array = lf_e.get("luce_lampi", [])
+	# 0.37 (01/12, IMP-001): pezzi dello script → azioni dell'editor (script di prova scritto qui, mai eseguito)
+	for nm in [["Bump1", "bumper"], ["Bump2", "bumper"], ["Sling", "surface"], ["Pf", "flipper"], ["Pezzo", "primitive"]]:
+		ls_scrivi.call("parts/%s.json" % nm[0], JSON.stringify({"$type": nm[1], "visible": true}))
+	ls_scrivi.call("parts/Sling.json", JSON.stringify({"$type": "surface", "visible": true, "timer_interval": 20}))
+	ls_scrivi.call("parts/Giro.json", JSON.stringify({"$type": "timer", "timer_interval": 10, "timer_enabled": true}))
+	ls_scrivi.call("parts/ScuotiT.json", JSON.stringify({"$type": "timer", "timer_interval": 10}))
+	ls_scrivi.call("script.vbs", "Sub Bump1_Hit\n FlashForMs Lux, 500, 50, 0\n Scuoti\nEnd Sub\nSub Bump2_Hit\n FlashForMs Lux, 500, 50, 0\nEnd Sub\n"
+		+ "Sub Scuoti\n ScuotiT.Enabled = 1\nEnd Sub\nSub ScuotiT_Timer\n Tazza.TransY = Pos\nEnd Sub\n"
+		+ "Sub Sling_Slingshot\n Posa1.Visible = 1\n Sling.TimerEnabled = True\nEnd Sub\nSub Sling_Timer\n Select Case S\n Case 1:Posa1.Visible = 0:Posa2.Visible = 1\n Case 2:Posa2.Visible = 0\n End Select\nEnd Sub\n"
+		+ "Sub Giro_Timer\n Disco.RotZ = Disco.RotZ + 1\nEnd Sub\nSub Pf_Timer\n Copri.RotZ = Pf.CurrentAngle\nEnd Sub\n"
+		+ "Sub StartMultiball\n Cartello.Visible = 1\nEnd Sub\nSub Regola\n Strano.Visible = 1\nEnd Sub\n")
+	var az := AzioniScriptVPX.analizza(ls_dir, ["lux", "tazza", "posa1", "posa2", "disco", "copri", "cartello", "strano"])
+	var aa: Dictionary = az["azioni"]
+	_prova("azioni dallo script: lampo al bumper (da due bumper), trema al colpo, pose della fionda in fila, gira, segue la paletta, multiball; il resto spiegato " + str(aa),
+		aa.get("lux", {}).get("anim") == "appare" and is_equal_approx(float(aa["lux"].get("muovi_tempo", 0)), 0.5) and aa["lux"].get("evento_vpx") == "bump1,bump2"
+		and aa.get("tazza", {}).get("anim") == "trema" and aa["tazza"].get("reagisce") == "bumper"
+		and aa.get("posa1", {}).get("reagisce") == "fionda" and is_equal_approx(float(aa["posa1"].get("muovi_tempo", 0)), 0.02)
+		and is_equal_approx(float(aa.get("posa2", {}).get("muovi_ritardo", 0)), 0.02)
+		and aa.get("disco", {}).get("sempre") == "gira" and is_equal_approx(float(aa["disco"].get("gira_vel", 0)), deg_to_rad(1.0) / 0.01)
+		and aa.get("copri", {}).get("segue_vpx") == "pf" and aa.get("cartello", {}).get("mostra_modo") == "multiball"
+		and not aa.has("strano") and str(az["motivi"].get("strano", "")) != "")
+	# 01/12 (scaletta passo 1): censimento del tavolo originale, pezzo per pezzo
+	ls_scrivi.call("parts/Fisso.json", JSON.stringify({"$type": "primitive", "visible": true}))
+	ls_scrivi.call("parts/Lampo.json", JSON.stringify({"$type": "flasher", "visible": false}))
+	ls_scrivi.call("parts/BallShadow1.json", JSON.stringify({"$type": "flasher", "visible": true}))
+	ls_scrivi.call("parts/Sensore1.json", JSON.stringify({"$type": "trigger", "visible": true}))
+	ls_scrivi.call("parts/Gira.json", JSON.stringify({"$type": "primitive", "visible": true}))
+	ls_scrivi.call("parts/Preso.json", JSON.stringify({"$type": "primitive", "visible": true}))
+	ls_scrivi.call("script.vbs", "Sub T1_Hit\n FlashForMs Lampo, 1000, 50, 0\n Gira.RotZ = Gira.RotZ + 1\n Preso.TransZ = 5\n BallShadow1.Visible = 1\nEnd Sub\n")
+	# G6-C2 (03/12, a-5): un pezzo che a VPX parte SPENTO (collidable false) entra nel tavolo solo se lo script lo tocca,
+	# e entra con solido_iniziale = false (all'avvio non collide)
+	var d5 := OS.get_temp_dir().path_join("g6_importa_spento")
+	DirAccess.make_dir_recursive_absolute(d5.path_join("parts"))
+	var scr5 := func(n: String, t: String) -> void:
+		var f5 := FileAccess.open(d5.path_join(n), FileAccess.WRITE)
+		f5.store_string(t)
+		f5.close()
+	scr5.call("table.json", JSON.stringify({"$type": "table", "left": 0, "top": 0, "right": 952, "bottom": 2115}))
+	scr5.call("manifest.json", JSON.stringify({"name": "prova"}))
+	for nm in ["Spento", "Fermo"]:
+		scr5.call("parts/%s.json" % nm, JSON.stringify({"$type": "surface", "collidable": false, "visible": true,
+			"height_bottom": 0.0, "height_top": 50.0, "dragpoints": [
+				{"center": {"x": 100, "y": 100}}, {"center": {"x": 200, "y": 100}},
+				{"center": {"x": 200, "y": 200}}, {"center": {"x": 100, "y": 200}}]}))
+	scr5.call("script.vbs", "Sub S1_Hit\n Spento.Collidable = 1\nEnd Sub\n")
+	var letto5 := ImportaVPX.leggi(d5)
+	var d5t := {"muri": [], "rampe": [], "palette": [], "lancio": {"pos": Vector2(0, 0)}, "dimensioni": Vector2(514, 1142)}
+	var r5 := ImportaVPX.converti(letto5, d5t)
+	var spento5: Array = (d5t["muri"] as Array).filter(func(m): return str(m.get("vpx", "")) == "Spento")
+	var fermo5: Array = (d5t["muri"] as Array).filter(func(m): return str(m.get("vpx", "")) == "Fermo")
+	_prova("G6 importazione: il pezzo spento toccato dallo script entra con solido_iniziale=false",
+		spento5.size() == 1 and bool(spento5[0].get("solido_iniziale", true)) == false)
+	_prova("G6 importazione: il pezzo spento che lo script NON tocca resta fuori (come prima)", fermo5.is_empty())
+	var ce := CensimentoVPX.analizza(ls_dir, {"decorazioni": [{"id": "p", "vpx": "Preso"}]})
+	var ce_cat := {}
+	for v in ce["voci"]:
+		ce_cat[str(v["nome"])] = str(v["categoria"])
+	_prova("censimento: fisso nel fondo, sensore = fisica, ombra esclusa, pezzo del tavolo nel gioco, lampo e pezzo che gira MANCANO " + str(ce_cat),
+		ce_cat.get("Fisso") == "fondo" and ce_cat.get("Sensore1") == "fisica" and ce_cat.get("BallShadow1") == "escluso"
+		and ce_cat.get("Preso") == "nel_gioco" and ce_cat.get("Lampo") == "MANCA" and ce_cat.get("Gira") == "MANCA" and (ce["mancanti"] as Array).size() >= 2)
+	_prova("luci dallo script: lampo FlashForMs quando il pezzo è colpito (durata, passo, stato finale); i timer interni no",
+		(lf_sl["lampi"].get("llampo2", []) as Array).size() == 2 and lf_l.size() == 1 and str(lf_l[0]["pezzo"]) == "t1"
+		and is_equal_approx(float(lf_l[0]["durata"]), 1.0) and is_equal_approx(float(lf_l[0]["passo"]), 0.05) and int(lf_l[0]["finale"]) == 0)
 	# meccaniche dallo script: muro tolto/rimesso dai sensori = porta; disco ruotato in un timer = decorazione che gira
 	ls_scrivi.call("script.vbs", "Sub ApriVia_Hit\n Muretto.Collidable = 0\nEnd Sub\nSub ChiudiVia_Hit\n Muretto.Collidable = True\nEnd Sub\n" +
 		"Sub Gira_Timer\n Disco.RotZ = Disco.RotZ + 1\nEnd Sub\nSub Altro_Timer\n Fermo.RotZ = 5\nEnd Sub\n")
@@ -535,6 +673,36 @@ func _ready() -> void:
 		and mc_desc["porte"][0]["apre_con"] == "colpo" and mc_desc["porte"][0]["pezzo"] == "apri_via")
 	_prova("v0.34 script: disco ruotato in un timer gira sempre, quello fermo no", mc["girano"] == 1 and mc_desc["decorazioni"][0].get("sempre") == "gira"
 		and not mc_desc["decorazioni"][1].has("sempre"))
+	# 01/12 (punto D): dati VPX delle luci salvati dentro il tavolo («luce_vpx»), colore VPX 0x00BBGGRR
+	var lv_d := {"inserti": [{"id": "l1", "vpx": "Light1"}, {"id": "l2"}]}
+	var lv_n := ImportaCottura.luci_vpx(lv_d, {"elementi": [{"tipo": "luce", "nome": "light1", "proprieta": {"Intensity": 40.0,
+		"IntensityScale": 1.5, "Fader": 2, "FadeSpeedUp": 3.0, "FadeSpeedDown": 2.0, "BlinkPattern": "1100", "BlinkInterval": 150,
+		"Color": 0x0000FF, "Falloff": 100.0}}]})
+	var lvx: Dictionary = lv_d["inserti"][0].get("luce_vpx", {})
+	_prova("luci VPX: dati della luce dentro il tavolo (intensità × scala, dissolvenza, schema, raggio in mm)", lv_n == 1
+		and is_equal_approx(float(lvx.get("intensita", 0)), 60.0) and int(lvx.get("fader", 0)) == 2 and str(lvx.get("schema", "")) == "1100"
+		and int(lvx.get("intervallo", 0)) == 150 and is_equal_approx(float(lvx.get("raggio", 0)), 100.0 * ImportaVPX.MM)
+		and not lv_d["inserti"][1].has("luce_vpx"))
+	# 01/12: dati del motore VPX dentro il tavolo (solo le parti usate dal motore; si rileggono uguali)
+	var mv_js := {"urti_tutti": [{"tipo": "linea", "p": [1.0, 2.0, 3.0, 4.0]}], "fisica": {"difficolta": 0.5}, "tavolo": {"bordi": [0, 0, 952, 2162]}, "altro": 1}
+	var mv := CaricaVPX.spacchetta(CaricaVPX.impacchetta(mv_js))
+	_prova("motore VPX dentro il tavolo: si rilegge uguale, senza le parti che il motore non usa", mv.get("urti_tutti") == mv_js["urti_tutti"]
+		and mv.get("tavolo") == mv_js["tavolo"] and not mv.has("altro") and CaricaVPX.spacchetta({}).is_empty())
+	# 02/12 (MEM-002): le forme d'urto dentro il tavolo stanno in blocchi; il motore si costruisce uguale dai blocchi e dai dati interi
+	var urti_mb: Array = []
+	for i in 2500:
+		urti_mb.append({"tipo": "linea", "p": [float(i), 2.0, float(i) + 5.0, 4.0], "box": [0.0, 0.0, 0.0, 1.0, 1.0, 50.0], "parte": "w%d" % i})
+	var mb_js := {"urti_tutti": urti_mb, "fisica": {"difficolta": 0.5}, "tavolo": {"bordi": [0, 0, 952, 2162]}, "elementi": []}
+	var mb_pk := CaricaVPX.impacchetta(mb_js)
+	var mb_a := CaricaVPX.da_motore(mb_pk)
+	var mb_b := CaricaVPX.da_info(mb_js)
+	var mb_f1 := {"formato": 1, "dimensione": var_to_bytes(mb_js).size(), "dati": Marshalls.raw_to_base64(var_to_bytes(mb_js).compress(FileAccess.COMPRESSION_ZSTD))}
+	var mb_c := CaricaVPX.da_motore(mb_f1)
+	_prova("motore VPX dentro il tavolo: 2500 forme in 3 blocchi, costruito uguale dai blocchi, dai dati interi e dal formato 1",
+		int(mb_pk["formato"]) == 2 and (mb_pk["urti"] as Array).size() == 3 and CaricaVPX.spacchetta(mb_pk).get("urti_tutti") == urti_mb
+		and int(mb_a["oggetti"]) == int(mb_b["oggetti"]) and int(mb_a["oggetti"]) == int(mb_c["oggetti"]) and int(mb_a["oggetti"]) >= 2500
+		and CaricaVPX.da_motore(null).is_empty())
+	_prova("luci VPX: colore 0x0000FF di VPX = rosso", ImportaCottura.colore_vpx(0x0000FF).is_equal_approx(Color(1, 0, 0)))
 	var ls_disco := ImportaCottura._disco(ls_pal, 32)
 	_prova("v0.34 pallina: ritagliata rotonda (angoli trasparenti, centro pieno)", ls_disco.get_pixel(0, 0).a < 0.05 and ls_disco.get_pixel(16, 16).a > 0.95)
 	# tabellone: schienale .directb2s finto (XML con l'immagine in base64), cercato solo se il nome corrisponde
@@ -757,6 +925,25 @@ func _ready() -> void:
 	gm.esegui({"comando": "missione_fase", "id": mid})
 	_prova("missioni: fase aggiunta e tolta", gm.desc["missioni"][0]["fasi"].size() == 2 and gm.esegui({"comando": "missione_fase", "id": mid, "azione": "togli", "indice": 1})["ok"] and gm.desc["missioni"][0]["fasi"].size() == 1)
 	_prova("missioni: almeno una fase resta", not gm.esegui({"comando": "missione_fase", "id": mid, "azione": "togli", "indice": 0})["ok"])
+	# G6-C2 (03/12): azioni «rendi solido / attraversabile» nei mattoncini: campi nuovi, comando, salvataggio, annulla
+	gm.esegui({"comando": "aggiungi", "tipo": "muri", "id": "muro_s", "punti": [[100, 500], [400, 500]]})
+	var ms_id := str(gm.desc["muri"].filter(func(m): return m.get("id") == "muro_s")[0]["id"])
+	gm.esegui({"comando": "missione_imposta", "id": mid, "campo": "premio.solido_pezzo", "valore": ms_id})
+	gm.esegui({"comando": "missione_imposta", "id": mid, "campo": "premio.solido_acceso", "valore": false})
+	gm.esegui({"comando": "missione_imposta", "id": mid, "campo": "premio.solido_ms", "valore": 2000})
+	var pr: Dictionary = gm.desc["missioni"][0]["premio"]
+	_prova("G6 azioni: «solido_pezzo / solido_acceso / solido_ms» si impostano dal comando come dall'interfaccia",
+		str(pr.get("solido_pezzo", "")) == ms_id and bool(pr.get("solido_acceso", true)) == false and int(pr.get("solido_ms", 0)) == 2000)
+	var dir_s := OS.get_temp_dir().path_join("g6_prova_solido.pinproj")
+	gm.esegui({"comando": "salva", "cartella": dir_s})
+	var letto := FileTavolo.leggi(dir_s.path_join("tavolo.tavolo"))
+	var pr2: Dictionary = (letto.get("missioni", [{}])[0] as Dictionary).get("premio", {}) if letto.get("missioni") is Array else {}
+	_prova("G6 azioni: i tre campi si salvano e si riaprono uguali",
+		str(pr2.get("solido_pezzo", "")) == ms_id and bool(pr2.get("solido_acceso", true)) == false and int(pr2.get("solido_ms", 0)) == 2000)
+	gm.esegui({"comando": "annulla"})
+	_prova("G6 azioni: «annulla» toglie la durata (2000 → 0)", int((gm.desc["missioni"][0]["premio"] as Dictionary).get("solido_ms", 0)) == 0)
+	gm.esegui({"comando": "ripristina"})
+	_prova("G6 azioni: «ripristina» rimette la durata", int((gm.desc["missioni"][0]["premio"] as Dictionary).get("solido_ms", 0)) == 2000)
 	gm.esegui({"comando": "missioni_pacchetto"})
 	var nomi: Array = gm.desc["missioni"].map(func(x): return x.get("modello", ""))
 	_prova("missioni: «tutte le pronte» = i modelli possibili + modalità finale", nomi.has("wizard") and nomi.has("combo") and not nomi.has("spinner") and int(gm.desc["missioni"].back()["sblocco"]["completate"]) == mini(6, gm.desc["missioni"].size() - 1))
@@ -1615,6 +1802,66 @@ func _prove_compatibilita_incroci() -> void:
 		if con:
 			print("   INCROCI_CACCIA ", var_to_str(p.desc.get("_incroci", []).map(func(v): return [v["chiave"], v["modo"], Vector2(v["pos"]).round()])))
 	_prova("incroci (test 14): tavoli di prova senza e con le regole pronti per la caccia agli incastri", FileAccess.file_exists("user://incroci_caccia_con.tavolo"))
+
+## R1a (03/12): la pallina del motore VPX è nascosta DEL TUTTO dove il pezzo visibile sta sopra la sua cima oltre il margine,
+## e visibile dove non c'è niente sopra. Prima lo shader sfumava su 6 unità attorno a «cima + 10»: l'apron del fondo (quota 60,
+## il valore standard di VPX) contro la pallina sul piano (cima 50) dava alpha 0,41, cioè una pallina fantasma sulle scritte.
+func _prove_pallina_nascosta() -> void:
+	var vis := func(q: float, cima: float) -> float: return Vista2D.visibilita_pallina_vpx(q, cima)
+	# pallina sul piano (centro 25 + raggio 25 = cima 50) e apron del fondo a quota 60 (misurato sul tavolo pilota Ombra)
+	_prova("R1a pallina sotto l'apron (cima 50, pezzo a 60) nascosta del tutto", vis.call(60.0, 50.0) == 0.0)
+	_prova("R1a pallina sul piano libero (cima 50, pezzo a 0) visibile", vis.call(0.0, 50.0) == 1.0)
+	# un pezzo che supera la cima del margine la nasconde sempre; una superficie a cima + 10 deve dare 0 (il caso che prima
+	# dava 0,5: era la soglia esatta della vecchia sfumatura)
+	_prova("R1a superficie a cima + 10 nasconde (non più mezza visibile)", vis.call(60.0, 50.0) == 0.0 and vis.call(75.0, 65.0) == 0.0)
+	for sopra in [3.0, 10.0, 40.0, 200.0]:
+		_prova("R1a superficie a cima + %.0f nasconde del tutto" % sopra, vis.call(50.0 + sopra, 50.0) == 0.0)
+	# pallina che corre SU una rampa: il pezzo visibile sotto è la rampa stessa, 50 unità sotto la cima della pallina
+	for quota_rampa in [0.0, 60.0, 105.0, 133.0]:
+		_prova("R1a pallina sulla rampa a quota %.0f visibile" % quota_rampa, vis.call(quota_rampa, quota_rampa + 50.0) == 1.0)
+	# muro alto quanto la pallina (quota = cima): non deve nasconderla (tolleranza del margine, la mappa è a passi di 2 unità)
+	_prova("R1a muro alto quanto la cima della pallina non la nasconde", vis.call(50.0, 50.0) == 1.0)
+	# e la stessa formula vale per lo shader: le costanti sono quelle passate al materiale
+	_prova("R1a margine e fascia della pallina sono piccoli (2 e 1 unità VPX)", Vista2D.MARGINE_PALLINA <= 2.0 and Vista2D.FASCIA_PALLINA <= 1.0)
+	var v := Vista2D.new()
+	var mappa := Image.create(2, 2, false, Image.FORMAT_L8)
+	mappa.fill(Color(0, 0, 0))
+	v.desc = {"dimensioni": Vector2(514, 1142), "quota_mappa": {"unita": 2.0, "margine": 10.0}}
+	v._quota_img = mappa
+	mappa.set_pixel(0, 0, Color(30.0 / 255.0, 0, 0))          # 30 · 2 = 60 unità VPX = l'apron
+	_prova("R1a la mappa cotta si legge come nello shader (byte × 2)", is_equal_approx(v.quota_mappa_in(Vector2(1, 1)), 60.0))
+	v.free()
+	# R7 (05/12/2026): plastiche trasparenti. Tre zone con la regola unica (la stessa dello shader, dell'ombra e di prova_rampa):
+	#  - pallina sotto la parte SOLIDA (parte solida 96 > cima 50) -> nascosta;
+	#  - pallina SOPRA la parte solida ma SOTTO la plastica (visibile 96, solida 0, trasparenza 76 = opacità 0,70) -> 30 %;
+	#  - pallina sopra tutto -> visibile.
+	_prova("R7 zona solida: pallina sotto la parte solida nascosta", Vista2D.visibilita_pallina_vpx(96.0, 50.0, 96.0, 76.0) == 0.0)
+	var al := Vista2D.visibilita_pallina_vpx(96.0, 50.0, 0.0, 76.0)
+	_prova("R7 zona plastica: sotto Ramp013 (trasparenza 76) si vede al 30 %% (%.3f)" % al, absf(al - 76.0 / 254.0) < 0.002)
+	_prova("R7 zona libera: niente sopra la parte solida -> visibile", Vista2D.visibilita_pallina_vpx(0.0, 50.0, 0.0, 76.0) == 1.0)
+	_prova("R7 pallina sopra la plastica -> visibile", Vista2D.visibilita_pallina_vpx(96.0, 130.0, 0.0, 76.0) == 1.0)
+	_prova("R7 coperto da qualcosa che non è una plastica nota (trasparenza 0) -> nascosta", Vista2D.visibilita_pallina_vpx(96.0, 50.0, 0.0, 0.0) == 0.0)
+	# tavoli senza le mappe delle plastiche: con parte solida = primo pezzo e trasparenza 255 la formula nuova deve dare
+	# ESATTAMENTE quella di oggi (nessun cambio di comportamento, nessun costo)
+	var uguale := true
+	for qp in [0.0, 50.0, 51.9, 52.1, 60.0, 96.0, 130.0]:
+		if not is_equal_approx(Vista2D.visibilita_pallina_vpx(qp, 50.0, qp, 255.0), Vista2D.visibilita_pallina_vpx(qp, 50.0)):
+			uguale = false
+	_prova("R7 tavolo senza mappe: la regola nuova è identica a quella di oggi", uguale)
+	# lettura dei tre dati dalla mappa, come fa lo shader
+	var v7 := Vista2D.new()
+	var mappa7 := Image.create(2, 2, false, Image.FORMAT_RGB8)
+	mappa7.fill(Color(0, 0, 0))
+	mappa7.set_pixel(0, 0, Color(48.0 / 255.0, 10.0 / 255.0, 76.0 / 255.0))   # quota 96, parte solida 20, trasparenza 76
+	v7.desc = {"dimensioni": Vector2(514, 1142), "quota_mappa": {"unita": 2.0},
+		"trasparenza_mappa": {"unita": 2.0, "pixel": 1}}
+	v7._quota_img = mappa7
+	var q7 := v7.quote_mappa_in(Vector2(1, 1))
+	_prova("R7 la mappa nuova si legge su tre dati (96, 20, 76)", is_equal_approx(q7.x, 96.0) and is_equal_approx(q7.y, 20.0) and is_equal_approx(q7.z, 76.0))
+	v7.desc.erase("trasparenza_mappa")
+	var q8 := v7.quote_mappa_in(Vector2(1, 1))
+	_prova("R7 mappa vecchia (un solo dato): parte solida = primo pezzo e trasparenza 255", is_equal_approx(q8.y, q8.x) and q8.z == 255.0)
+	v7.free()
 
 ## 0.36 (29/11): scelta del motore della pallina. «vpx» solo per un tavolo con la cottura (editor2d.json); annullabile.
 func _prove_motore_fisico() -> void:

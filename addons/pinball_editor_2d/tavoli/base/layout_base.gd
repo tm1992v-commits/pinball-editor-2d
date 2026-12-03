@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 @tool
 ## Tavolo MODELLO «Base» del Pinball Editor 2D: solo la forma (sponda, corsia di lancio) e la ZONA BASSA COLLAUDATA
 ## (tavoli/base/zona_bassa.tavolo) (palette, fionde, grembiuli, corsie di ritorno, perno). È il punto di partenza di «Nuovo».

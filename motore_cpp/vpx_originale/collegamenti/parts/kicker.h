@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 // Pinball Editor 2D - OUR OWN minimal stand-in for the VPX kicker part (2026-11-29): only the fields the GPL physics
 // of the kicker reads (vpx/parts/kicker_fisica.cpp), written from their use. GPL-3.0-or-later.
 // The class KickerHitCircle below is copied UNCHANGED from VPX src/parts/kicker.h (master aa9cd017b, GPLv3+,

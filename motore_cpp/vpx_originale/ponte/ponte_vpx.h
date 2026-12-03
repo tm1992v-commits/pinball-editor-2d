@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 // Pinball Editor 2D - bridge between our GDExtension (StaticiVPX) and the ORIGINAL VPX hit objects (GPL files in
 // ../vpx/, compiled unchanged). Plain C++ types only, so the Godot code and the VPX code never see each other's
 // headers. The VPX objects are built once (Mondo) and tested with their own HitTest. Our own code, GPL-3.0-or-later.

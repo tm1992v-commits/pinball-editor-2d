@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 @tool
 ## ESPORTAZIONE (Pinball Editor 2D v0.20, Fase 8): dal tavolo dell'editor al GIOCO VERO, con il motore vero.
 ## Il tavolo (e le sue musiche) va dentro il gioco in res://gioco/ (il gioco lo carica da solo, motore/main.gd), poi

@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 ## SONDA DEI DIFETTI D2, D3, D4 (Pinball Editor 2D, 24/11/2026), rifatta dallo studio del 23/11 sul motore unico.
 ##  D2: ogni bersaglio colpito di fronte a 8 velocità × 5 punti della faccia: quanti colpi contano.
 ##  D4: ogni tratto di muro lungo almeno 30 mm colpito a 3200 mm/s da entrambi i lati × 5 angoli: attraversamenti.

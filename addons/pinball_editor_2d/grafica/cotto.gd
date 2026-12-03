@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 @tool
 ## GRAFICA COTTA A FOTOGRAMMI (Pinball Editor 2D v0.34, 27/11/2026). Un pezzo può avere, al posto del disegno fatto dal
 ## codice, una serie di immagini già pronte («cotte»): una per ogni posizione o stato. Il gioco sceglie l'immagine

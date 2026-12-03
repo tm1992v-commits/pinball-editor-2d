@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 ## MISURA dei rimbalzi (24/11, prima di decidere il «falloff» come VPX): la pallina va dritta contro una parete
 ## verticale di ogni materiale (e contro un paletto di gomma) a varie velocità; si stampa quanto torna indietro
 ## (coefficiente = velocità d'uscita / velocità d'arrivo, perpendicolare alla parete).

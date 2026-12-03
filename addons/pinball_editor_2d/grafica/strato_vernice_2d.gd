@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 @tool
 ## STRATO DI VERNICE (Pinball Editor 2D v0.31, 25/11/2026 – nato per COLOR DOMINATION PINBALL, generico per ogni tavolo).
 ## Macchie di vernice «timbrate» sul piano del tavolo con gli SPRUZZI (immagini del tavolo, tinte col colore di chi

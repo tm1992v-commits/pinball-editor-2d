@@ -1,7 +1,8 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 extends Node
 ## BANCO DEL MOTORE VPX IN GODOT (0.36-dev, 28/11/2026, D-031): rigioca nel motore riscritto (motore_vpx/) gli stessi
 ## tiri giocati da VPX (misura2d.json) e dice quanto la pallina si discosta, punto per punto.
-## Uso: godot --headless --path editor_app res://tools/banco_vpx.tscn -- --cottura=CARTELLA --misura=FILE [--solo=nome]
+## Uso: godot --headless --path editor_app res://tools/banco_vpx.tscn -- --cottura=CARTELLA --misura=FILE [--pack=…] [--solo=nome] [--seme=N] [--senza_pause]
 ## Solo i tiri della pallina che non dipendono dallo script (rotola, bumper, fionde, rampe) e non le palette (prossimo passo).
 
 func _arg(nome: String, pred := "") -> String:
@@ -12,12 +13,14 @@ func _arg(nome: String, pred := "") -> String:
 
 func _ready() -> void:
 	var t0 := Time.get_ticks_msec()
-	var r := CaricaVPX.da_file(_arg("cottura").path_join("editor2d.json"))
+	var r := CaricaVPX.da_file(_arg("cottura").path_join("editor2d.json"), int(_arg("seme", "0")))
 	var f: FisicaVPX = r["fisica"]
 	if f == null:
 		print("ERRORE ", r.get("errore", ""))
 		get_tree().quit(1)
 		return
+	if f.mondo != null and _arg("seme") != "":
+		f.mondo.imposta_seme(int(_arg("seme")))   # stato del caso di VPX (mwc64x) nel motore C++
 	if f.mondo != null:
 		print("MOTORE C++ COMPLETO (MotoreVPX, classi originali di VPX): sì, %d forme fisse" % f.mondo.quanti())
 	else:
@@ -34,20 +37,24 @@ func _ready() -> void:
 	var m_p := 1.0               # i tiri di misura di VPX usano palline di massa 1 (Export2D, modo misura)
 	var somma := 0.0
 	var n_tiri := 0
-	# 29/11: stesso orologio di VPX (modo misura, Export2D.cpp): i tiri sono giocati UNO DOPO L'ALTRO nella stessa partita,
-	# il primo a 4000 ms, poi ognuno dura «durata_ms» e c'è una pausa di 400 ms. Qui il motore avanza senza pallina fino
-	# all'inizio di ogni tiro, così pezzi e script hanno lo stesso tempo per tornare a riposo. SPENTO di serie (--con_pause):
-	# misura 29/11 su Ombra, media 3,4 mm senza pause, 4,2 mm con le pause (il tiro tiro:RightFlipper si stacca al ms 10):
-	# tra un tiro e l'altro in VPX succede qualcosa che qui non si rifà (lo script del tavolo gira sempre): da capire
+	# 29/11: stesso orologio di VPX (modo misura, Export2D.cpp MeasureStep): i tiri sono giocati UNO DOPO L'ALTRO nella
+	# stessa partita, il primo ad «attesa_ms» (4000), poi ognuno dura «durata_ms» e il successivo parte «pausa_ms» dopo la
+	# fine (fine + pausa, senza ms in più). La pausa è quella scritta nei tiri da misura_2d.py: 600 ms (il banco usava 400 + 1
+	# per errore: sfasava il timer da 10 ms del limitatore dello script). Dal 29/11 sera misura_2d.py la copia nel file di
+	# misura; i file più vecchi non l'hanno e hanno tutti 600. Il motore avanza senza pallina fino all'inizio di ogni tiro:
+	# pezzi e timer hanno lo stesso tempo di VPX. ACCESO DI SERIE dal 29/11 sera (--senza_pause = vecchio modo, tiri
+	# attaccati). Le medie dipendono dal SEME del caso (--seme=N): si confrontano solo a pari stato del caso; quello vero di
+	# VPX a ogni ms del tiro («caso» nella misura) arriva col punto C e il banco lo usa quando c'è
 	var durate := {}
 	for t in mis.get("tiri", []):
 		durate[str(t.get("nome", ""))] = int(t.get("durata_ms", 1000))
-	var orologio_vpx := 4000
-	var pause := _arg("con_pause") != ""
+	var orologio_vpx := int(mis.get("attesa_ms", 4000))
+	var pausa_vpx := int(mis.get("pausa_ms", 600))
+	var pause := _arg("senza_pause") == ""
 	for p in mis["prove"]:
 		var nome := str(p["nome"])
 		var inizio_vpx := orologio_vpx
-		orologio_vpx += durate.get(nome, 1000) + 1 + 400
+		orologio_vpx += durate.get(nome, 1000) + pausa_vpx
 		if pause and solo == "":
 			f.palline.clear()
 			if inizio_vpx > f.tempo_ms:
@@ -62,6 +69,10 @@ func _ready() -> void:
 		if solo != "" and not nome.contains(solo):
 			continue
 		var cam: Array = p["campioni"]
+		# stato del caso di VPX prima di ogni ms del tiro (misure dal 29/11 sera): stesse scelte casuali di VPX nel motore C++
+		var caso := {}
+		for q in p.get("caso", []):
+			caso[int(q[0])] = (int(q[1]) << 32) | int(q[2])
 		var fine_ms := int(p.get("tolta_dallo_script_ms", 1 << 30))
 		var c0: Array = cam[0]
 		f.palline.clear()
@@ -142,20 +153,22 @@ func _ready() -> void:
 						ml.pull_back()
 					if tt == int(p.get("lasciato_ms", -2)) + 1:
 						ml.fire_script()
-					f.avanza_ms(1)
+					_avanza(f, caso, ms, 1)
 					ms = tt
 			if bk and cms > ms:
 				for _q in cms - ms:
 					var tt := ms + 1
-					if tt == int(p.get("calciato_ms", -2)) + int(_arg("ritardo_calcio", "0")):
+					# VPX calcia nel MeasureStep, DOPO il passo del ms «calciato_ms»: qui prima del passo successivo (29/11 sera:
+					# con lo stato del caso di VPX le buche diventano identiche, prima si staccavano tutte al ms 300)
+					if tt == int(p.get("calciato_ms", -2)) + int(_arg("ritardo_calcio", "1")):
 						bk.kick(float(spec_k.get("angolo", 0.0)), float(spec_k.get("forza", 10.0)), float(spec_k.get("inclinazione", 0.0)))
-					f.avanza_ms(1)
+					_avanza(f, caso, ms, 1)
 					ms = tt
 			if pt and cms > ms:
 				for _q in cms - ms:
 					var tt := ms + 1
 					pt.premi(tt > int(p.get("premuto_ms", 0)) and tt <= int(p.get("lasciato_ms", 1 << 30)))
-					f.avanza_ms(1)
+					_avanza(f, caso, ms, 1)
 					ms = tt
 			if cms > ms:
 				if OS.has_environment("BANCO_TRACCIA"):
@@ -165,7 +178,7 @@ func _ready() -> void:
 						f.avanza_ms(1)
 						print("  ms ", f.tempo_ms, " test ", f.conta_test, " us ", Time.get_ticks_usec() - t1, " ", b.pos)
 				else:
-					f.avanza_ms(cms - ms)
+					_avanza(f, caso, ms, cms - ms)
 				ms = cms
 			var d := Vector3(c[1], c[2], c[3]).distance_to(b.pos)
 			if d > 1.0 and stacco1 < 0:
@@ -207,6 +220,8 @@ func _ready() -> void:
 			ev[e[0] + ":" + e[1]] = int(ev.get(e[0] + ":" + e[1], 0)) + 1
 		print("%-22s %4d ms | scarto medio %6.1f VPU (%5.1f mm), max %6.1f | fine VPX (%.0f, %.0f, %.0f) nostro (%.0f, %.0f, %.0f) | %.2f ms di calcolo per ms | eventi %s" % [
 			nome, ms, medio, medio / 1.8527, err_max, ultimo[1], ultimo[2], ultimo[3], b.pos.x, b.pos.y, b.pos.z, us / 1000.0 / maxf(1, ms), ev])
+		if not caso.is_empty():
+			print("    caso di VPX: rimesso a ogni ms (%d valori)%s" % [caso.size(), "" if f.mondo != null else " NON usato: motore GDScript"])
 		print("    stacco da VPX: oltre 1 VPU al ms %s, oltre 5 VPU al ms %s" % [str(stacco1) if stacco1 >= 0 else "mai", str(stacco5) if stacco5 >= 0 else "mai"])
 		if bz:
 			print("    bersaglio %s: abbattuto VPX %s nostro %s" % [bz.parte, ("al ms %d" % giu_vpx) if giu_vpx >= 0 else "no", ("al ms %d" % giu_nostro) if giu_nostro >= 0 else "no"])
@@ -216,6 +231,17 @@ func _ready() -> void:
 			print("    pezzo %s: angolo, scarto medio %.1f° | giri VPX %.2f nostri %.2f" % [pz.parte, err_ang / maxf(1, nerr), giri_vpx, giri_nostri])
 	print("MEDIA DEI TIRI: %.1f VPU (%.1f mm) su %d tiri" % [somma / maxf(1, n_tiri), somma / maxf(1, n_tiri) / 1.8527, n_tiri])
 	get_tree().quit()
+
+## Avanza di n ms dal ms «da_ms» del tiro; se la misura ha lo stato del caso di VPX, lo rimette prima di ogni ms
+func _avanza(f: FisicaVPX, caso: Dictionary, da_ms: int, n: int) -> void:
+	if caso.is_empty() or f.mondo == null:
+		f.avanza_ms(n)
+		return
+	for k in n:
+		var el := da_ms + k + 1
+		if caso.has(el):
+			f.mondo.imposta_seme(caso[el])
+		f.avanza_ms(1)
 
 func _riposo(pt) -> void:
 	if pt == null:

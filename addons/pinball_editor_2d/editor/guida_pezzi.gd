@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 @tool
 ## mouse sulle icone della barra di sinistra. Per ogni pezzo: COS'È, COSA FA nel gioco e COME CONVIENE USARLO.
 ## Italiano semplice, poche righe; i consigli vengono dalle regole dei flipper (VPX/VPE) e dalle prove dei tavoli.

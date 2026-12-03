@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 ## Controllo geometrico (21/11/2026): elementi del tavolo che stanno dentro il tratto basso e solido di una rampa
 ## (non raggiungibili) o troppo vicini alle sue pareti (fessure tra 20 e 36 mm, dove la pallina si incastra).
 ## Uso: godot --headless --path . res://tools/controlla_rampe.tscn -- --tavolo=spazio

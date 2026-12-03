@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 // Pinball Editor 2D - our own small declarations used by the GPL VPX physics files (GPL-3.0-or-later).
 // In VPX they live in files that pull the whole program (COM events, editor objects). Here they are minimal:
 // events are forwarded to our engine through a callback (ponte_vpx).

@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 @tool
 ## MODELLI DI MISSIONE pronti (Pinball Editor 2D v0.10, 24/11/2026). Ogni modello costruisce una missione a
 ## mattoncini con i pezzi che ci sono DAVVERO sul tavolo (se manca il pezzo giusto, il modello non si può usare e

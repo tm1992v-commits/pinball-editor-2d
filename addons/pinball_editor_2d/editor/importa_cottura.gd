@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 @tool
 ## IMPORTA LA GRAFICA COTTA DA VPX (Pinball Editor 2D v0.34, 27/11/2026).
 ## Dopo «Importa → Tavolo di Visual Pinball X» (forme e fisica), questa funzione porta nel tavolo le IMMAGINI cotte
@@ -17,7 +18,7 @@ const MM := ImportaVPX.MM
 const LATO_FONDO := 2048                  # limite del Raspberry: 2048 px per lato
 ## tipo nell'esportazione → elenco dei pezzi nell'editor
 const TIPI := {"flipper": "palette", "spinner": "spinner", "cancello": "cancelli", "bersaglio": "bersagli",
-	"bumper": "bumper", "luce": "inserti"}
+	"bumper": "bumper", "luce": "inserti", "trigger": "sensori"}
 ## pezzi fissi che si vedono nel fondo
 const FISSI := ["muri", "elastici", "buche", "kickback", "piani", "fionde", "rampe"]
 const Pacchetto := preload("pacchetto_cottura.gd")   # 0.37: controllo del pacchetto versionato
@@ -57,6 +58,9 @@ static func importa(desc: Dictionary, cartella: String) -> Dictionary:
 		desc["immagini"] = {}
 	var lib: Dictionary = desc["immagini"]
 	var fatto := {"fondo": false, "sopra": false, "pallina": false, "molla": false}
+	# 02/12: UNA sola soglia sopra/sotto la pallina per tutto: quella della cottura (play2d.json «soglia_sopra», 60 unità VPX = pallina 50 + 10),
+	# la stessa dello strato «sopra», della mappa delle quote e delle immagini dei flasher e dei pezzi dello script
+	desc["soglia_sopra"] = float(js.get("soglia_sopra", ImportaVPX.SOPRA_PALLINA))
 	var ritaglio := Rect2i(Vector2i(p00.round()), Vector2i((p11 - p00).round()))
 	# 1) fondo
 	# (si salva dopo il punto 4: prima ci si sommano le luci sempre accese, es. l'illuminazione generale GI)
@@ -79,7 +83,8 @@ static func importa(desc: Dictionary, cartella: String) -> Dictionary:
 			fatto["sopra"] = true
 	# 2b) immagini piatte di VPX (flasher: scritte e figurine sopra le luci, dischi, decorazioni). Il gioco 2D di VPX le
 	# disegna dal vivo, quindi NON sono nel fondo cotto: si prendono dal tavolo in formato aperto (cartella pack).
-	var flasher := _flasher(desc, dim)
+	var grandi: Array = []               # 01/12: luci grandi (parete, lampi, battaglie, cartelli luminosi…)
+	var flasher := _flasher(desc, dim, sl, grandi)
 	var mec := MeccanicheScriptVPX.applica(desc)   # porte e decorazioni che girano, dallo script del tavolo
 	# 3) pallina: prima l'immagine che il tavolo usa davvero (VPX: «ball image» o quella che lo script mette), poi la
 	# pallina vera cotta nell'atlante, ultima la pallina d'acciaio generica dell'esportazione (palla.png)
@@ -117,6 +122,17 @@ static func importa(desc: Dictionary, cartella: String) -> Dictionary:
 				chiave = "lancio"
 				var lp: Vector2 = e.get("pos", Vector2.ZERO)
 				zona = Rect2(Vector2(lp.x - 20.0, lp.y - 40.0), Vector2(40.0, dim.y - lp.y + 60.0))
+			elif tipo == "script":
+				# 29/11 (punto C): pezzo che lo script mostra/nasconde (anche invisibile all'avvio): immagine «mostrato»
+				chiave = "pezzi_script"
+				e = {"id": nome, "nome": nome}
+				zona = Rect2(Vector2(-1e5, -1e5), Vector2(2e5, 2e5))
+			elif tipo == "script_rot":
+				# 0.37 (01/12): immagini del giro di un pezzo che lo script gira «in profondità» (RotX/RotY), una ogni 30°:
+				# le usa l'immagine sul piano che gira a fotogrammi (AzioniScriptVPX)
+				chiave = "pezzi_script"
+				e = {"id": nome + "_giri", "nome": nome, "giri": true}
+				zona = Rect2(Vector2(-1e5, -1e5), Vector2(2e5, 2e5))
 			elif TIPI.has(tipo):
 				chiave = TIPI[tipo]
 				e = _trova(desc, chiave, nome)
@@ -124,10 +140,18 @@ static func importa(desc: Dictionary, cartella: String) -> Dictionary:
 					if chiave == "inserti":
 						# luci grandi d'ambiente (GI) e lampi: il convertitore non le prende. Se lo script le tiene SEMPRE
 						# accese (es. «GiOn» all'inizio della partita) si sommano una volta per tutte al fondo.
-						if fondo_img and sl["accese"].has(nome.to_lower()):
+						# VERA disegnata da Godot (si spegne senza palline, nel tilt, a fine partita; effetti), non più
+						# dipinta nel fondo. GI_NEL_FONDO = true rimette il modo di prima.
+						if fondo_img and sl["accese"].has(nome.to_lower()) and not GI_NEL_FONDO \
+								and _luce_grande(desc, nome, fot, pagine, a_mm, px_mm, sl, grandi):
+							grandi[-1]["luce_modo"] = "gi"
+							grandi[-1]["gi"] = true
+						elif fondo_img and sl["accese"].has(nome.to_lower()):
 							for q in fot.slice(0, 1):
 								_somma(fondo_img, _pagina(pagine, q), q, Vector2i(int(q.get("x", 0)), int(q.get("y", 0))) - ritaglio.position)
 							luci_fondo += 1
+						elif fondo_img and _luce_grande(desc, nome, fot, pagine, a_mm, px_mm, sl, grandi):
+							pass
 						else:
 							luci_ambiente += 1
 					else:
@@ -138,6 +162,8 @@ static func importa(desc: Dictionary, cartella: String) -> Dictionary:
 				continue                      # palla: già presa da palla.png
 			var valori: Array = fot.map(func(q): return float(q.get("valore", 0.0)))
 			var fs := _normalizza(tipo, valori)
+			if tipo == "script_rot":
+				fs = valori.map(func(x): return fposmod(float(x) / 360.0, 1.0))
 			if tipo == "flipper" and e.get("vpx_angoli") is Vector2:
 				# 0 = riposo, 1 = alzata, dagli angoli veri di VPX: l'esportazione mette le immagini in ordine di angolo,
 				# che per la paletta sinistra è dall'alzata al riposo (era al contrario)
@@ -150,6 +176,11 @@ static func importa(desc: Dictionary, cartella: String) -> Dictionary:
 				var w := int(q.get("w", 0))
 				var h := int(q.get("h", 0))
 				if w <= 0 or h <= 0:
+					if tipo == "trigger":
+						# stato senza niente da mostrare (rollover tutto giù): fotogramma vuoto, non si disegna
+						c["f"].append(fs[i])
+						c["img"].append("")
+						c["rect"].append(Rect2())
 					continue
 				var at: Image = _pagina(pagine, q)
 				if at == null:
@@ -183,19 +214,48 @@ static func importa(desc: Dictionary, cartella: String) -> Dictionary:
 					c["scala_min"] = float(q.get("scala_min", 0.02))
 					if q.get("asse") is Array:
 						c["asse"] = (a_mm.basis_xform(Vector2(float(q["asse"][0]), float(q["asse"][1])))).normalized()
-			if (c["img"] as Array).is_empty():
+			if (c["img"] as Array).is_empty() or ((c["img"] as Array).all(func(x): return str(x) == "")):
 				continue
+			if tipo == "trigger":
+				# animazione del rollover (play2d.json «animazione»): quanto scende (unità VPX) e a che velocità (unità/ms)
+				var an: Dictionary = p.get("animazione", {}) if p.get("animazione") is Dictionary else {}
+				c["limite"] = maxf(0.001, absf(float(an.get("limite", 0.0))))
+				c["velocita"] = maxf(0.001, float(an.get("velocita", 0.0)))
 			e["cotto"] = c
+			if chiave == "pezzi_script":
+				if not desc.get("pezzi_script") is Array:
+					desc["pezzi_script"] = []
+				desc["pezzi_script"] = (desc["pezzi_script"] as Array).filter(func(q): return str(q.get("nome", "")) != nome or bool(q.get("giri", false)) != bool(e.get("giri", false)))
+				desc["pezzi_script"].append(e)
 			if chiave == "inserti":
 				e["luce_cotta"] = true        # immagine della luce accesa: si somma al fondo (come la luce vera)
 				LuciScriptVPX.applica(e, nome, sl, desc)
 			presi[chiave] = int(presi.get(chiave, 0)) + 1
+	# 01/12: le immagini delle luci grandi di prima si tolgono (reimportazione) e si mettono quelle nuove
+	for v in desc.get("luci_grandi", []):
+		lib.erase(str(v.get("img", "")))
+	desc["luci_grandi"] = grandi
+	for v in grandi:
+		lib[str(v["img"])] = v["_png"]
+		v.erase("_png")
 	if fondo_img:
 		lib["fondo_tavolo"] = _png(_adatta(fondo_img, LATO_FONDO))
 		desc["fondo"] = "fondo_tavolo"
 		fatto["fondo"] = true
 	# 4a) informazioni per l'editor scritte dalla cottura (editor2d.json, file a parte: il gioco 2D di VPX non lo legge)
 	var info := _info_editor(desc, cartella)
+	# cottura ci aveva tolto sotto le immagini dei pezzi dello script nascosti all'avvio (vedi _restituisci_sopra)
+	var sopra_rimessi := _restituisci_sopra(desc, cartella, js, pagine, ritaglio)
+	if sopra_rimessi > 0:
+		info["messaggio"] = str(info.get("messaggio", "")) + " Strato sopra la pallina: %d punti rimessi (la cottura li aveva tolti sotto pezzi dello script nascosti all'avvio)." % sopra_rimessi
+	# 02/12: mappa delle QUOTE (altezza del pezzo visibile in ogni punto): la pallina del motore VPX si disegna sopra lo strato «sopra» e
+	# resta nascosta solo dove un pezzo sta più in alto di lei (vedi _mappa_quota)
+	var quota_ok := _mappa_quota(desc, cartella, js, ritaglio)
+	# R7: si dice CHIARO cosa è cambiato per la pallina sotto le plastiche trasparenti (questa frase finisce nel diario)
+	if desc.get("trasparenza_mappa") is Dictionary:
+		var tm: Dictionary = desc["trasparenza_mappa"]
+		info["messaggio"] = str(info.get("messaggio", "")) + " Plastiche trasparenti (cottura nuova): %d punti con una plastica sopra la parte solida (%d pezzi nella cottura, %d punti dichiarati) e %d punti coperti da qualcosa che non è una plastica nota. La pallina che sta SOTTO una plastica ma SOPRA la parte solida ora si vede al valore di trasparenza (es. opacità 0,70 = 30 %%)." % [
+			int(tm.get("pixel", 0)), int(tm.get("pezzi", 0)), int(tm.get("pixel_cottura", 0)), int(tm.get("coperti", 0))]
 	if FileAccess.file_exists(cartella.path_join("editor2d.json")):
 		desc["vpx_cottura"] = cartella         # 0.36: il motore VPX (TavoloVPX) si costruisce da qui
 	ImportaVPX.aggiorna_mezze(desc)           # tavoli importati prima del 28/11: rampe larghe come in VPX
@@ -231,6 +291,8 @@ static func importa(desc: Dictionary, cartella: String) -> Dictionary:
 	msg += " Luci: %d con la loro regola dallo script (%s), %d da rifare nei mattoncini." % [cl["con_regola"], cl["riassunto"], cl["senza"]]
 	if luci_fondo > 0:
 		msg += " %d luci sempre accese (illuminazione generale) messe nel fondo." % luci_fondo
+	if not grandi.is_empty():
+		msg += " %d luci grandi (parete, lampi, luci delle situazioni) con la loro immagine." % grandi.size()
 	if luci_ambiente > 0:
 		msg += " %d luci d'ambiente o lampi non usate (non sono luci del piano)." % luci_ambiente
 	if int(mec["porte"]) + int(mec["girano"]) + int(mec.get("magneti", 0)) > 0:
@@ -243,9 +305,229 @@ static func importa(desc: Dictionary, cartella: String) -> Dictionary:
 		msg += " " + str(info["messaggio"])
 	if not mancanti.is_empty():
 		msg += " Non trovati nel tavolo (%d): %s." % [mancanti.size(), ", ".join(mancanti.slice(0, 8)) + ("…" if mancanti.size() > 8 else "")]
+	# G6 (a-1/a-7, 03/12): cambi di STATO dei pezzi riconosciuti nello script (collisione, abbassato, rotazione, altezza):
+	# quanti il motore li rifà da solo (regola d'evento) e quanti restano da rifare con le regole dell'editor
+	if desc.get("vpx_script") is Dictionary:
+		var stati: Array = (desc["vpx_script"] as Dictionary).get("stati_pezzi", [])
+		if not stati.is_empty():
+			var agganciati := 0
+			for i in stati.size():
+				if ScriptVPX.agganciata(i, stati):
+					agganciati += 1
+			msg += " Stato dei pezzi dallo script: %d cambi (%d agganciati al motore, %d da rifare con le regole)." % [
+				stati.size(), agganciati, stati.size() - agganciati]
+	# 01/12 (scaletta passo 1): CENSIMENTO del tavolo originale, pezzo per pezzo: niente scartato in silenzio
+	var cotti := {}
+	for q in js["parti"]:
+		cotti[str(q.get("nome", "")).to_lower()] = true
+	var cens := CensimentoVPX.analizza(str(desc.get("vpx_pack", "")), desc, cotti)
+	desc["censimento_vpx"] = {"conta": cens["conta"], "mancanti": cens["mancanti"]}
+	if not (cens["voci"] as Array).is_empty():
+		msg += " " + CensimentoVPX.riga(cens)
+		if not (cens["mancanti"] as Array).is_empty():
+			msg += " MANCANO: " + "; ".join((cens["mancanti"] as Array).slice(0, 6)) + ("…" if (cens["mancanti"] as Array).size() > 6 else "") + "."
 	return {"ok": fatto["fondo"], "messaggio": msg if fatto["fondo"] else "Manca fondo.png: " + msg, "presi": presi,
 		"mancanti": mancanti, "immagini": immagini, "fissi": fissi, "luci": cl, "luci_fondo": luci_fondo,
-		"tabellone": b2s, "pallina_da": str(fatto.get("pallina_da", "")), "rapporto": rapporto}
+		"tabellone": b2s, "pallina_da": str(fatto.get("pallina_da", "")), "rapporto": rapporto, "censimento": cens}
+
+## 02/12 — STRATO «SOPRA» COMPLETO. La cottura (sopra.png) mette nello strato sopra la pallina tutto ciò che sta più in alto della soglia
+## (play2d.json «soglia_sopra»), ma poi lo CANCELLA sotto ogni immagine di pezzo mobile, anche sotto le immagini dei pezzi dello script che
+## all'avvio sono NASCOSTI (es. il riflesso «Fspot», 341 × 309 px, mostrato solo quando la buca viene colpita): lì il disco beige alto 220 e le
+## sue pareti sparivano dallo strato sopra e la pallina passava SOPRA. Qui si rifà la scelta dall'altezza vera: distanza.bin (distanza di ogni
+## pixel dalla telecamera) + camera + inv_vp di play2d.json danno la quota del pezzo visibile in quel pixel (stessa formula del cuocitore: ricostruisce
+## il vecchio strato sopra con 2 pixel di differenza su 630 mila), e dove la quota è sopra la soglia sotto un pezzo nascosto all'avvio si rimette l'alfa.
+## I pezzi visibili all'avvio (palette, bumper, bersagli, pezzi dello script mostrati) restano come prima: lì l'immagine viva sostituisce quella cotta.
+## Vale per ogni tavolo cotto con distanza.bin; senza, non cambia niente. Restituisce quanti pixel ha rimesso.
+static func _restituisci_sopra(desc: Dictionary, cartella: String, js: Dictionary, pagine: Array, ritaglio: Rect2i) -> int:
+	var f_dist := cartella.path_join("distanza.bin")
+	var f_sopra := cartella.path_join("sopra.png")
+	if not FileAccess.file_exists(f_dist) or not FileAccess.file_exists(f_sopra) or pagine.is_empty():
+		return 0
+	var cam = js.get("camera")
+	var inv_a = js.get("inv_vp")
+	var W := int(js.get("larghezza", 0))
+	var H := int(js.get("altezza", 0))
+	if not cam is Array or (cam as Array).size() != 3 or not inv_a is Array or (inv_a as Array).size() != 16 or W <= 0 or H <= 0:
+		return 0
+	# pezzi dello script nascosti all'avvio (stato letto dalla cottura in _info_editor)
+	var nascosti := {}
+	for e in desc.get("pezzi_script", []):
+		if e is Dictionary and not bool(e.get("giri", false)) and e.has("visibile") and not bool(e["visibile"]):
+			nascosti[str(e.get("nome", "")).to_lower()] = true
+	if nascosti.is_empty():
+		return 0
+	var dist := FileAccess.get_file_as_bytes(f_dist).to_float32_array()
+	if dist.size() != W * H:
+		return 0
+	var sopra := Image.load_from_file(f_sopra)
+	if sopra == null or sopra.get_width() != W or sopra.get_height() != H:
+		return 0
+	sopra.convert(Image.FORMAT_RGBA8)
+	var dati := sopra.get_data()
+	var soglia := float(js.get("soglia_sopra", 60.0))
+	var zv := float(js.get("z_vicino", 0.0))
+	var banda := int(roundf(float(H) * float(js.get("fascia_alto", 0.0))))
+	var m: Array = inv_a
+	var cz := float(cam[2])
+	var rimessi := 0
+	for p in js.get("parti", []):
+		if str(p.get("tipo", "")) != "script" or not nascosti.has(str(p.get("nome", "")).to_lower()):
+			continue
+		for q in p.get("fotogrammi", []):
+			var w := int(q.get("w", 0))
+			var h := int(q.get("h", 0))
+			if w <= 0 or h <= 0:
+				continue
+			var at: Image = _pagina(pagine, q)
+			if at == null:
+				continue
+			var pezzo := at.get_region(Rect2i(int(roundf(float(q["u0"]) * at.get_width())), int(roundf(float(q["v0"]) * at.get_height())), w, h))
+			pezzo.convert(Image.FORMAT_RGBA8)
+			var maschera := pezzo.get_data()
+			var x0 := int(q.get("x", 0))
+			var y0 := int(q.get("y", 0))
+			for yy in h:
+				var Y := y0 + yy
+				if Y < banda or Y >= H:
+					continue
+				for xx in w:
+					var X := x0 + xx
+					if X < 0 or X >= W or maschera[(yy * w + xx) * 4 + 3] == 0:
+						continue
+					var i := (Y * W + X) * 4
+					if dati[i + 3] != 0:
+						continue
+					var d := dist[Y * W + X]
+					if d > 1.0e8:
+						continue
+					# quota del punto visto: camera + direzione del raggio × distanza (direzione = tra due profondità del pixel)
+					var nx := (float(X) + 0.5) / float(W) * 2.0 - 1.0
+					var ny := 1.0 - (float(Y) + 0.5) / float(H) * 2.0
+					var a := _proietta_inv(m, nx, ny, zv)
+					var b := _proietta_inv(m, nx, ny, zv + 0.5)
+					var dir := (b - a).normalized()
+					if cz + dir.z * d > soglia:
+						dati[i + 3] = 255
+						rimessi += 1
+	if rimessi == 0:
+		return 0
+	var nuovo := Image.create_from_data(W, H, false, Image.FORMAT_RGBA8, dati)
+	var taglio := nuovo.get_region(ritaglio)
+	var dim: Vector2 = desc.get("dimensioni", Vector2(514, 1142))
+	var lib: Dictionary = desc["immagini"]
+	lib["cotto_sopra"] = _png(_adatta(taglio, LATO_FONDO))
+	var ha_deco := false
+	for de in desc.get("decorazioni", []):
+		if str(de.get("id", "")) == "cotto_sopra":
+			ha_deco = true
+	if not ha_deco:
+		desc["decorazioni"].append({"id": "cotto_sopra", "pos": dim * 0.5, "dim": dim, "angolo": 0.0, "sopra": true,
+			"bloccata": true, "immagine": {"nome": "cotto_sopra", "modo": "sostituisce", "dim": dim}})
+	return rimessi
+
+## 02/12 — MAPPA DELLE QUOTE. Prima la pallina del motore VPX stava sempre SOTTO lo strato «sopra», anche quando in VPX corre SOPRA a una
+## rampa (sulla rampa in alto a sinistra spariva). In VPX la pallina è nascosta nei punti dove la superficie visibile sta più in alto di lei.
+## Qui si salva quell'altezza per ogni punto del tavolo (da distanza.bin + camera + inv_vp, come _restituisci_sopra), a metà risoluzione.
+## R7 (05/12/2026): la cottura può avere anche `trasparenza.bin` (1 byte per pixel: 255 = sopra la parte solida non c'è niente,
+## 1..254 = plastiche trasparenti con (1 − opacità) × 254, 0 = coperto da qualcosa che non è una plastica nota) e
+## `distanza_opaca.bin` (distanza dalla camera delle sole superfici solide). Con quelle, la stessa immagine porta TRE dati per
+## punto: R = quota del primo pezzo visibile, G = quota della parte solida sotto, B = trasparenza. La pallina che sta fra la
+## parte solida e la plastica si vede al valore B/254 (VPX: attraverso la plastica si vede la pallina), quella sotto la parte
+## solida resta nascosta come prima. Tavoli senza la chiave `trasparenza` in play2d.json: immagine in grigi come oggi, un byte
+## per punto, nessun costo in più. Restituisce true se la mappa è stata creata.
+const QUOTA_PASSO := 2
+const QUOTA_UNITA := 2.0
+static func _mappa_quota(desc: Dictionary, cartella: String, js: Dictionary, ritaglio: Rect2i) -> bool:
+	var lib: Dictionary = desc["immagini"]
+	lib.erase("cotto_quota")
+	desc.erase("quota_mappa")
+	desc.erase("trasparenza_mappa")
+	var f_dist := cartella.path_join("distanza.bin")
+	var cam = js.get("camera")
+	var inv_a = js.get("inv_vp")
+	var W := int(js.get("larghezza", 0))
+	var H := int(js.get("altezza", 0))
+	if not FileAccess.file_exists(f_dist) or not cam is Array or (cam as Array).size() != 3 or not inv_a is Array or (inv_a as Array).size() != 16 or W <= 0 or H <= 0:
+		return false
+	var dist := FileAccess.get_file_as_bytes(f_dist).to_float32_array()
+	if dist.size() != W * H:
+		return false
+	# R7: plastiche trasparenti (due file facoltativi, dichiarati in play2d.json «trasparenza»). Se mancano o non tornano
+	# con le misure dell'immagine si butta solo questo dato: la mappa resta quella di oggi.
+	var tr: Dictionary = js["trasparenza"] if js.get("trasparenza") is Dictionary else {}
+	var tr_bytes := PackedByteArray()
+	var opaca := PackedFloat32Array()
+	var f_tr := cartella.path_join(str(tr.get("file", ""))) if str(tr.get("file", "")) != "" else ""
+	var f_op := cartella.path_join(str(tr.get("distanza_opaca", ""))) if str(tr.get("distanza_opaca", "")) != "" else ""
+	if f_tr != "" and f_op != "" and FileAccess.file_exists(f_tr) and FileAccess.file_exists(f_op) and int(tr.get("byte_pixel", 1)) == 1:
+		tr_bytes = FileAccess.get_file_as_bytes(f_tr)
+		opaca = FileAccess.get_file_as_bytes(f_op).to_float32_array()
+		if tr_bytes.size() != W * H or opaca.size() != W * H:
+			tr_bytes = PackedByteArray()
+			opaca = PackedFloat32Array()
+	var con_plastiche := tr_bytes.size() == W * H and opaca.size() == W * H
+	var zv := float(js.get("z_vicino", 0.0))
+	var cz := float(cam[2])
+	var m: Array = inv_a
+	var w := ritaglio.size.x / QUOTA_PASSO
+	var h := ritaglio.size.y / QUOTA_PASSO
+	var dati := PackedByteArray()
+	dati.resize(w * h * (3 if con_plastiche else 1))
+	var plastici := 0
+	var coperti := 0
+	if con_plastiche:
+		for v in tr_bytes:
+			if v == 0:
+				coperti += 1
+			elif v < 255:
+				plastici += 1
+	for j in h:
+		var Y := ritaglio.position.y + j * QUOTA_PASSO + QUOTA_PASSO / 2
+		if Y < 0 or Y >= H:
+			continue
+		var ny := 1.0 - (float(Y) + 0.5) / float(H) * 2.0
+		for i in w:
+			var X := ritaglio.position.x + i * QUOTA_PASSO + QUOTA_PASSO / 2
+			if X < 0 or X >= W:
+				continue
+			var p := Y * W + X
+			var d := dist[p]
+			if d > 1.0e8:
+				if con_plastiche:
+					dati[(j * w + i) * 3 + 2] = 255     # niente sopra: la pallina si vede
+				continue
+			var nx := (float(X) + 0.5) / float(W) * 2.0 - 1.0
+			var a := _proietta_inv(m, nx, ny, zv)
+			var b := _proietta_inv(m, nx, ny, zv + 0.5)
+			var dz := (b - a).normalized().z
+			var quota := cz + dz * d
+			if not con_plastiche:
+				dati[j * w + i] = clampi(int(roundf(quota / QUOTA_UNITA)), 0, 255)
+				continue
+			# quota della parte SOLIDA sotto (stessa formula, con la distanza delle sole superfici solide). Se in un punto
+			# la cottura non dà una superficie solida, si usa la quota visibile: la regola torna quella di oggi, mai un buco.
+			var dop := opaca[p]
+			var quota_op := quota if dop > 1.0e8 else cz + dz * dop
+			var k := (j * w + i) * 3
+			dati[k] = clampi(int(roundf(quota / QUOTA_UNITA)), 0, 255)
+			dati[k + 1] = clampi(int(roundf(quota_op / QUOTA_UNITA)), 0, 255)
+			dati[k + 2] = tr_bytes[p]
+	var img := Image.create_from_data(w, h, false, Image.FORMAT_RGB8 if con_plastiche else Image.FORMAT_L8, dati)
+	lib["cotto_quota"] = Marshalls.raw_to_base64(img.save_png_to_buffer())
+	desc["quota_mappa"] = {"unita": QUOTA_UNITA, "margine": 10.0, "soglia": float(js.get("soglia_sopra", 60.0))}
+	if con_plastiche:
+		desc["trasparenza_mappa"] = {"unita": QUOTA_UNITA, "byte_pixel": int(tr.get("byte_pixel", 1)),
+			"pezzi": int(tr.get("pezzi", 0)), "pixel": plastici, "coperti": coperti,
+			"pixel_cottura": int(tr.get("pixel", 0)), "file": str(tr.get("file", ""))}
+	return true
+
+## Punto del tavolo (x, y, z) di un pixel a una data profondità: vettore riga × matrice inversa (convenzione di VPX).
+static func _proietta_inv(m: Array, nx: float, ny: float, nz: float) -> Vector3:
+	var q: Array = [0.0, 0.0, 0.0, 0.0]
+	for j in 4:
+		q[j] = nx * float(m[j]) + ny * float(m[4 + j]) + nz * float(m[8 + j]) + float(m[12 + j])
+	var w := float(q[3])
+	return Vector3(float(q[0]) / w, float(q[1]) / w, float(q[2]) / w)
 
 ## TOLLERANZA DI VPX negli urti: il suo motore lascia passare la pallina in un varco più stretto di qualche centesimo
 ## di millimetro (risolve le piccole sovrapposizioni); il nostro è rigido. Con la stessa misura la pallina restava
@@ -262,6 +544,46 @@ static func _info_editor(desc: Dictionary, cartella: String) -> Dictionary:
 	var j = JSON.parse_string(FileAccess.get_file_as_string(f))
 	if not j is Dictionary:
 		return {"messaggio": "(editor2d.json illeggibile)"}
+	# 29/11 (punto C): stato all'avvio e proprietà dei pezzi dello script (Visible / IsDropped / Collidable)
+	var per_nome := {}
+	for q in j.get("pezzi_script", []):
+		per_nome[str(q.get("nome", "")).to_lower()] = q
+	for e in desc.get("pezzi_script", []):
+		var q: Dictionary = per_nome.get(str(e.get("nome", "")).to_lower(), {})
+		for k in ["proprieta", "visibile", "abbassato", "solido"]:
+			if q.has(k):
+				e[k] = q[k]
+	# («Height») decide se l'immagine sta sopra o sotto la pallina, come per le altre immagini piatte (SOPRA_PALLINA)
+	# 02/12: per OGNI tipo di pezzo (non solo i flasher) la quota più alta che ha in VPX: flasher «Height», primitiva «Z», rampa la maggiore tra
+	# «HeightBottom» e «HeightTop», muro «HeightTop», gomma e altri «Height»
+	var alt_flasher := {}
+	for q in j.get("elementi", []):
+		if q is Dictionary and q.get("proprieta") is Dictionary:
+			var pr: Dictionary = q["proprieta"]
+			var quota := 0.0
+			match str(q.get("tipo", "")):
+				"flasher", "gomma", "decalcomania", "testo", "paletta", "cancello", "spinner":
+					quota = float(pr.get("Height", 0.0))
+				"primitiva":
+					quota = float(pr.get("Z", 0.0))
+				"rampa":
+					quota = maxf(float(pr.get("HeightBottom", 0.0)), float(pr.get("HeightTop", 0.0)))
+				"muro":
+					quota = maxf(float(pr.get("HeightBottom", 0.0)), float(pr.get("HeightTop", 0.0)))
+				_:
+					continue
+			alt_flasher[str(q.get("nome", "")).to_lower()] = quota
+	for e in desc.get("pezzi_script", []):
+		var kn := str(e.get("nome", "")).to_lower()
+		if alt_flasher.has(kn):
+			e["altezza_vpx"] = alt_flasher[kn]
+	luci_vpx(desc, j)
+	MaschereLuci.genera(desc)              # 01/12: luci disegnate da Godot con la mappa delle luci di VPX
+	# 01/12: motore VPX e regole dello script DENTRO il tavolo (vale anche esportato, senza le cartelle del PC)
+	desc["vpx_motore"] = CaricaVPX.impacchetta(j)
+	desc["vpx_script"] = ScriptVPX.analizza(str(desc.get("vpx_pack", "")))
+	# 0.37 (01/12, IMP-001): pezzi dello script → immagini sul piano con le azioni dell'editor (mostra, appare, gira…)
+	var az := AzioniScriptVPX.applica(desc)
 	var r := float((j.get("pallina", {}) as Dictionary).get("raggio", 25.0)) * MM
 	desc["raggio_pallina"] = maxf(5.0, r - TOLLERANZA_VPX)
 	desc["raggio_pallina_vpx"] = r
@@ -270,7 +592,9 @@ static func _info_editor(desc: Dictionary, cartella: String) -> Dictionary:
 	desc["vpx_varchi_stretti"] = stretti
 	# v0.35: parametri fisici veri del tavolo (cottura formato 2) e misure dei tiri giocati in VPX (misura2d.json)
 	var fv := MisuraFisicaVPX.applica(desc, cartella, j)
-	var msg := "Fisica da VPX: pallina %.2f mm di raggio (come in VPX), %d forme di urto lette, %d varchi «giusti giusti» resi passabili come in VPX." % [r, urti.size(), stretti.size()]
+	var msg := "Pezzi dello script: %d diventati immagini con le azioni dell'editor, %d fermi (elenco nel diario). " % [az["riconosciuti"], (az["fermi"] as Array).size()]
+	desc["vpx_azioni_fermi"] = az["fermi"]
+	msg += "Fisica da VPX: pallina %.2f mm di raggio (come in VPX), %d forme di urto lette, %d varchi «giusti giusti» resi passabili come in VPX." % [r, urti.size(), stretti.size()]
 	if int(fv["palette"]) > 0:
 		msg += " %d palette con i loro angoli veri." % fv["palette"]
 	if bool(fv["misura"]):
@@ -279,8 +603,15 @@ static func _info_editor(desc: Dictionary, cartella: String) -> Dictionary:
 		msg += " %d muri che in VPX la pallina non tocca (troppo bassi o sospesi): senza collisione." % fv["passa"]
 	if int(fv.get("kicker", 0)) > 0:
 		msg += " %d kicker con l'uscita misurata." % fv["kicker"]
-	elif j.get("fisica") is Dictionary:
-		msg += " (Per la fisica uguale a VPX: fai anche la misura dei tiri, vpx_linux/misura_2d.py.)"
+	# R4 (03/12/2026): misura dei tiri mancante → lo si dice CHIARO (e questa frase finisce nel diario del progetto, che
+	# scrive il messaggio di ogni comando): la gravità misurata, il movimento vero delle palette e le spinte misurate di
+	# bumper e fionde NON entrano nel tavolo. Se una misura sta in una cartella vicina (nome con «misura») si indica e
+	# basta: non si carica da sola, perché la misura deve essere quella della cottura giusta.
+	if bool(fv.get("misura_mancante", false)):
+		msg += " ATTENZIONE: manca la misura dei tiri fatta in VPX (misura2d.json non c'è nella cartella «%s»): senza quel file nel tavolo NON entrano la gravità misurata, il movimento vero delle palette e la spinta misurata di bumper e fionde (valgono i valori della cottura). Grafica e forme d'urto non c'entrano, niente è rovinato: la misura si può aggiungere dopo con «Aggiorna da cottura» (vpx_linux/misura_2d.py)." % cartella
+		var vicina := str(fv.get("misura_vicina", ""))
+		if vicina != "":
+			msg += " Trovata in «%s»: copiala nella cartella della cottura (non si carica da sola)." % vicina
 	return {"urti": urti.size(), "raggio": r, "stretti": stretti, "fisica": fv, "messaggio": msg}
 
 ## Varchi tra due pezzi diversi, all'altezza della pallina sul piano, più stretti della pallina ma entro la tolleranza
@@ -408,7 +739,7 @@ static func _somma(fondo: Image, atlante: Image, q: Dictionary, dove: Vector2i) 
 ## Flasher visibili del tavolo VPX (cartella pack ricordata dal convertitore) → decorazioni con la loro immagine:
 ## sotto la pallina se stanno sul piano, «sopra» se sono più alte della pallina. Saltati: ombre della pallina, flasher
 ## luminosi (si sommano alla luce: li accende lo script), fuori dal tavolo, senza immagine. Restituisce quanti.
-static func _flasher(desc: Dictionary, dim: Vector2) -> int:
+static func _flasher(desc: Dictionary, dim: Vector2, sl := {}, grandi: Array = []) -> int:
 	desc["decorazioni"] = (desc.get("decorazioni", []) as Array).filter(func(de): return not bool(de.get("da_flasher", false)))
 	var pack := str(desc.get("vpx_pack", ""))
 	var dp := pack.path_join("parts")
@@ -424,7 +755,12 @@ static func _flasher(desc: Dictionary, dim: Vector2) -> int:
 			continue
 		var nome := f.get_basename()
 		var im := str(p.get("image", ""))
-		if im == "" or bool(p.get("add_blend", false)) or "shadow" in nome.to_lower():
+		var luminoso := bool(p.get("add_blend", false))
+		# 01/12: un flasher LUMINOSO che lo script mostra in una situazione (es. «mission.Visible = 1» quando parte una
+		# battaglia) diventa una luce grande con la sua immagine, accesa dalla stessa regola
+		if luminoso and not (sl.get("routine", {}) as Dictionary).has(nome.to_lower()):
+			continue
+		if im == "" or "shadow" in nome.to_lower():
 			continue
 		var pv := ImportaVPX._punti(p)
 		var r := ImportaVPX._box(pv)
@@ -441,15 +777,119 @@ static func _flasher(desc: Dictionary, dim: Vector2) -> int:
 		if dati == "":
 			continue
 		var n_img := "flasher_" + nome.to_lower().validate_filename()
+		if luminoso:
+			var eg := {"id": "lg_" + nome.to_lower().validate_filename(), "vpx": nome, "img": n_img, "rect": Rect2(r.get_center() - r.size * 0.5, r.size),
+				"colore": Color.WHITE, "pos": r.get_center(), "_png": dati, "alta": float(p.get("height", 0.0)) >= float(desc.get("soglia_sopra", ImportaVPX.SOPRA_PALLINA))}
+			LuciScriptVPX.applica(eg, nome, sl, desc)
+			if str(eg.get("luce_modo", "")) != "":
+				grandi.append(eg)
+			continue
 		lib[n_img] = dati
 		desc["decorazioni"].append({"id": "vpx_" + nome.to_lower().validate_filename(), "vpx": nome, "da_flasher": true,
 			"pos": r.get_center(), "dim": r.size, "angolo": deg_to_rad(float(p.get("rotation_z", 0.0))),
-			"opacita": clampf(float(p.get("alpha", 100.0)) / 100.0, 0.0, 1.0), "sopra": float(p.get("height", 0.0)) >= ImportaVPX.SOPRA_PALLINA,
+			"opacita": clampf(float(p.get("alpha", 100.0)) / 100.0, 0.0, 1.0), "sopra": float(p.get("height", 0.0)) >= float(desc.get("soglia_sopra", ImportaVPX.SOPRA_PALLINA)),
 			"immagine": {"nome": n_img, "modo": "sostituisce", "dim": r.size}})
 		n += 1
 	return n
 
 ## Pezzo dell'editor con quel nome di VPX (campo «vpx» messo dal convertitore; per i tavoli vecchi: l'id).
+## 01/12 (punto D): dati VPX di ogni luce del piano (dalla cottura, editor2d.json «elementi» di tipo luce) salvati
+## DENTRO il tavolo, in «luce_vpx»: così la regia li usa con il motore delle luci di VPX (LuciVPX, light.cpp GPL)
+## anche su un altro dispositivo, senza le cartelle della cottura. Restituisce quante luci ha preso.
+static func luci_vpx(desc: Dictionary, j: Dictionary) -> int:
+	var per_nome := {}
+	var forme := {}
+	for q in j.get("elementi", []):
+		if q is Dictionary and str(q.get("tipo", "")) == "luce" and q.get("proprieta") is Dictionary:
+			per_nome[str(q.get("nome", "")).to_lower()] = q["proprieta"]
+			forme[str(q.get("nome", "")).to_lower()] = q.get("punti", [])
+	var n := 0
+	for e in (desc.get("inserti", []) as Array) + (desc.get("luci_grandi", []) as Array):
+		if not e is Dictionary:
+			continue
+		var p: Dictionary = per_nome.get(str(e.get("vpx", e.get("id", ""))).to_lower(), {})
+		if p.is_empty():
+			continue
+		e["luce_vpx"] = {
+			"intensita": float(p.get("Intensity", 1.0)) * float(p.get("IntensityScale", 1.0)),
+			"fader": int(p.get("Fader", 1)),
+			"su": float(p.get("FadeSpeedUp", 0.2)),
+			"giu": float(p.get("FadeSpeedDown", 0.2)),
+			"schema": str(p.get("BlinkPattern", "10")),
+			"intervallo": int(p.get("BlinkInterval", 125)),
+			"stato": float(p.get("State", 0.0)),
+			"colore": int(p.get("Color", 0xFFFFFF)),
+			"colore_pieno": int(p.get("ColorFull", 0xFFFFFF)),
+			"raggio": float(p.get("Falloff", 50.0)) * MM,
+			"sfumatura": float(p.get("FalloffPower", 2.0)),
+			# 01/12: mappa della luce per disegnarla in Godot (maschera): centro e forma in mm, lampadina sì/no
+			"centro": Vector2(float(p.get("X", 0.0)), float(p.get("Y", 0.0))) * MM,
+			"forma": forma_mm(forme.get(str(e.get("vpx", e.get("id", ""))).to_lower(), [])),
+			"lampadina": bool(p.get("Bulb", false)),
+		}
+		n += 1
+	return n
+
+## 01/12: LUCE GRANDE (parete di fondo, lampi, luci delle battaglie…): una luce di VPX che non è un inserto del
+## tavolo e che lo script NON tiene sempre accesa. Prende l'immagine cotta della luce accesa (fotogramma più acceso),
+## ritagliata sul disegno e rimpicciolita a 1/SCALA_LUCI_GRANDI: una luce grande è sfumata, così pesa 16 volte meno
+## e si vede uguale. La regia la accende come gli inserti (regola dello script + motore luci di VPX). false = niente.
+const SCALA_LUCI_GRANDI := 4
+const GI_NEL_FONDO := false
+
+static func _luce_grande(desc: Dictionary, nome: String, fot: Array, pagine: Array, a_mm: Transform2D, px_mm: float, sl: Dictionary, grandi: Array) -> bool:
+	var q: Dictionary = fot[0]
+	for x in fot:
+		if float(x.get("valore", 0.0)) > float(q.get("valore", 0.0)):
+			q = x
+	var w := int(q.get("w", 0))
+	var h := int(q.get("h", 0))
+	var at: Image = _pagina(pagine, q)
+	if w <= 0 or h <= 0 or at == null:
+		return false
+	var pezzo := at.get_region(Rect2i(int(roundf(float(q["u0"]) * at.get_width())), int(roundf(float(q["v0"]) * at.get_height())), w, h))
+	var usato := pezzo.get_used_rect()
+	if usato.size.x <= 0 or usato.size.y <= 0:
+		return false
+	pezzo = pezzo.get_region(usato)
+	pezzo.convert(Image.FORMAT_RGBA8)
+	pezzo.resize(maxi(1, usato.size.x / SCALA_LUCI_GRANDI), maxi(1, usato.size.y / SCALA_LUCI_GRANDI), Image.INTERPOLATE_LANCZOS)
+	var alto_sx := Vector2(float(q.get("x", 0)), float(q.get("y", 0))) + Vector2(usato.position)
+	var id := "lg_" + nome.to_lower().validate_filename().replace(" ", "_").replace("-", "_")
+	var e := {"id": id, "vpx": nome, "img": "c_luci_grandi_" + id, "rect": Rect2(a_mm * alto_sx, Vector2(usato.size) / px_mm),
+		"colore": Color.WHITE, "_png": _png(pezzo)}
+	e["pos"] = (e["rect"] as Rect2).get_center()
+	LuciScriptVPX.applica(e, nome, sl, desc)
+	grandi.append(e)
+	return true
+
+## Forma di una luce di VPX (punti in unità VPX, «liscio» = punto di una curva) -> poligono in mm. Le parti curve si
+## addolciscono con una curva di Catmull-Rom chiusa (4 tratti per lato): stessa forma, pochi punti.
+static func forma_mm(punti: Array) -> PackedVector2Array:
+	var pp: Array = []
+	for q in punti:
+		if q is Dictionary and q.get("p") is Array and (q["p"] as Array).size() >= 2:
+			pp.append([Vector2(float(q["p"][0]), float(q["p"][1])) * MM, bool(q.get("liscio", false))])
+	var out := PackedVector2Array()
+	var n := pp.size()
+	if n < 3:
+		return out
+	for i in n:
+		var p1: Vector2 = pp[i][0]
+		var p2: Vector2 = pp[(i + 1) % n][0]
+		out.append(p1)
+		if bool(pp[i][1]) or bool(pp[(i + 1) % n][1]):
+			var p0: Vector2 = pp[(i - 1 + n) % n][0]
+			var p3: Vector2 = pp[(i + 2) % n][0]
+			for k in range(1, 4):
+				var t := float(k) / 4.0
+				out.append(0.5 * ((2.0 * p1) + (-p0 + p2) * t + (2.0 * p0 - 5.0 * p1 + 4.0 * p2 - p3) * t * t + (-p0 + 3.0 * p1 - 3.0 * p2 + p3) * t * t * t))
+	return out
+
+## Colore VPX (intero 0x00BBGGRR, come Windows COLORREF) -> Color di Godot.
+static func colore_vpx(c: int) -> Color:
+	return CaricaVPX.colore_vpx(c)
+
 static func _trova(desc: Dictionary, chiave: String, nome: String) -> Dictionary:
 	var id := nome.to_lower().validate_filename().replace(" ", "_").replace("-", "_")
 	var per_id := {}
@@ -478,6 +918,9 @@ static func _zona(chiave: String, e: Dictionary) -> Rect2:
 		"inserti":
 			var d: Vector2 = e.get("dim", Vector2(20, 20))
 			r = maxf(d.x, d.y) * 0.75 + 10.0
+		"sensori":
+			var d: Vector2 = e.get("dim", Vector2(32, 32))
+			r = maxf(d.x, d.y) * 0.5 + 30.0      # il filo del rollover (WireA…D) sporge dalla zona sensibile
 	return Rect2(c - Vector2(r, r), Vector2(r, r) * 2.0)
 
 ## Valori dell'esportazione → 0..1 (vedi grafica/cotto.gd).
@@ -492,6 +935,11 @@ static func _normalizza(tipo: String, v: Array) -> Array:
 			for x in v:
 				m = maxf(m, absf(float(x)))
 			return v.map(func(x): return absf(float(x)) / m if m > 0.0 else 0.0)
+		"trigger":
+			# spostamento verticale del rollover (VPX: 0 = alzato a riposo, -L = abbassato): 1 = alzato, 0 = abbassato
+			var lo2: float = v.min()
+			var hi2: float = v.max()
+			return v.map(func(x): return (float(x) - lo2) / (hi2 - lo2) if hi2 > lo2 else 1.0)
 		"bumper":
 			var lo: float = v.min()
 			var hi: float = v.max()

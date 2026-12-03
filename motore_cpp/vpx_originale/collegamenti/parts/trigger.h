@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 // Pinball Editor 2D - OUR OWN minimal stand-in for the VPX trigger part (fields read by collideex.cpp). GPL-3.0-or-later.
 #pragma once
 #include "core/collegamenti_vpx.h"

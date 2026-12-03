@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 @tool
 ## GUIDA INTEGRATA (Pinball Editor 2D v0.18.2, Fase 10): il manuale (MANUALE_EDITOR.md, accanto al progetto) dentro
 ## l'editor, in una finestra con l'indice dei capitoli e la ricerca. Il manuale resta UNO solo: quello che Claude

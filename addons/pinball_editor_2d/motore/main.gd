@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 ## Scena principale: collega tavolo fisico, regole, vista 2D, tabellone, comandi e audio.
 ## Argomenti (dopo "--"): --prova=SECONDI (partita automatica senza grafica, stampa il collaudo)
 ##   --gioca (partita automatica con grafica) --foto=FILE --dopo=SECONDI (foto della finestra e chiude)
@@ -22,8 +23,27 @@ var _t := 0.0
 var conteggio := {}
 var partite := 0
 
+## 0.37 (02/12, PERF-006): su telefoni e Raspberry il gioco si compone su un foglio di 720 punti di larghezza (la misura
+## base del progetto) e lo schermo lo ingrandisce: le immagini del tavolo restano le stesse, cambia solo quanti punti
+## o --risoluzione=… per le prove.
+func _risoluzione() -> void:
+	var ris := str(Parametri.valore("grafica", "risoluzione_2d", "auto"))
+	if Parametri.arg("risoluzione") != "":
+		ris = Parametri.arg("risoluzione")
+	var bassa := ris == "720" or (ris == "auto" and (OS.has_feature("mobile") or OS.has_feature("arm64") or OS.has_feature("arm32")))
+	if bassa:
+		get_tree().root.content_scale_mode = Window.CONTENT_SCALE_MODE_VIEWPORT
+
+## 0.37 (02/12, MEM-001): con --misura scrive la memoria a ogni fase del caricamento (dove si accumula).
+func _mem(fase: String) -> void:
+	if Parametri.argomenti.has("misura") or Parametri.argomenti.has("memoria"):
+		print("MEMORIA %-22s statica %.0f MB | video %.0f MB | texture %.0f MB" % [fase, OS.get_static_memory_usage() / 1048576.0,
+			Performance.get_monitor(Performance.RENDER_VIDEO_MEM_USED) / 1048576.0, Performance.get_monitor(Performance.RENDER_TEXTURE_MEM_USED) / 1048576.0])
+
 func _ready() -> void:
 	process_mode = Node.PROCESS_MODE_ALWAYS
+	_mem("avvio")
+	_risoluzione()
 	# tavolo: --tavolo=NOME dalla riga di comando, altrimenti [sistema] tavolo nel file dei parametri
 	var nome_tavolo: String = Parametri.arg("tavolo") if Parametri.arg("tavolo") != "" else str(Parametri.valore("sistema", "tavolo", "base"))
 	var script_regole := "res://addons/pinball_editor_2d/tavoli/%s/regole_%s.gd" % [nome_tavolo, nome_tavolo]
@@ -34,6 +54,8 @@ func _ready() -> void:
 	if tavolo_file != "":
 		# Pinball Editor 2D: tavolo da un file salvato dall'editor (GIOCA, prove, esportazione)
 		desc = FileTavolo.leggi(tavolo_file)
+		PittorePezzi.compatta_immagini(desc)      # 0.37 (MEM-001): immagini in binario, non in testo (−40 MB circa)
+		_mem("tavolo letto")
 		if desc.is_empty():
 			push_error("FILE TAVOLO NON LEGGIBILE: " + tavolo_file)
 			get_tree().quit(1)
@@ -57,6 +79,8 @@ func _ready() -> void:
 	tavolo = TavoloVPX.new(desc) if TavoloVPX.scelto(desc) else TavoloFisico.new(desc)   # 0.36: motore riscritto se scelto (TavoloVPX)
 	tavolo.process_mode = Node.PROCESS_MODE_PAUSABLE
 	add_child(tavolo)
+	_mem("motore pronto")
+	print("MOTORE DELLA PALLINA: ", tavolo.descrizione_motore())
 	regole = load(script_regole).new()
 	regole.titolo = str(desc.get("titolo", nome_tavolo.to_upper()))
 	regole.process_mode = Node.PROCESS_MODE_PAUSABLE
@@ -77,6 +101,7 @@ func _ready() -> void:
 		vista = Vista2D.new()
 		add_child(vista)
 		vista.prepara(desc, tavolo, regole)
+		_mem("grafica pronta")
 		if not Parametri.senza("hud"):
 			hud = Hud.new()
 			add_child(hud)
@@ -166,6 +191,8 @@ func _ready() -> void:
 			Performance.get_monitor(Performance.OBJECT_NODE_COUNT), Performance.get_monitor(Performance.OBJECT_ORPHAN_NODE_COUNT),
 			Performance.get_monitor(Performance.RENDER_VIDEO_MEM_USED) / 1048576.0]))
 		add_child(t_mem)
+	if Parametri.argomenti.has("debug") or (Parametri.debug_attivo() and not Parametri.argomenti.has("foto")):
+		_pannello_debug()
 	if Parametri.argomenti.has("foto"):
 		_foto.call_deferred()
 	if Parametri.argomenti.has("bench"):
@@ -216,6 +243,16 @@ func _prova_multiball(attesa: float) -> void:
 ## oltre 16,7 / 20 / 33 ms, tempo di fisica e di disegno, memoria, disegni, palline. Ogni 60 s un multiball pieno
 ## (5 palline, luci della festa) per mettere sotto sforzo il tavolo. Alla fine un riepilogo e il gioco si chiude.
 func _misura(durata: float) -> void:
+	# 0.37 (02/12, PERF-006): --senza_limite = niente sincronia con lo schermo né tetto di FPS: si vede quanto margine
+	# c'è sopra i 60 (il Raspberry Pi è più lento del telefono). Tempi del disegno misurati da Godot (CPU e GPU).
+	if Parametri.argomenti.has("senza_limite"):
+		DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_DISABLED)
+		Engine.max_fps = 0
+	var vp_rid := get_viewport().get_viewport_rid()
+	RenderingServer.viewport_set_measure_render_time(vp_rid, true)
+	_mem("inizio misura")
+	Vista2D.cronometro = true
+	Vista2D.tempi.clear()
 	await get_tree().create_timer(3.0).timeout
 	var t0 := Time.get_ticks_usec()
 	var prec := t0
@@ -225,6 +262,8 @@ func _misura(durata: float) -> void:
 	var ultimo_log := 0.0
 	var fis := 0.0
 	var dis := 0.0
+	var r_cpu := 0.0
+	var r_gpu := 0.0
 	var n := 0
 	while (Time.get_ticks_usec() - t0) / 1e6 < durata:
 		await get_tree().process_frame
@@ -235,6 +274,8 @@ func _misura(durata: float) -> void:
 		tutti.append(ms)
 		fis += Performance.get_monitor(Performance.TIME_PHYSICS_PROCESS) * 1000.0
 		dis += Performance.get_monitor(Performance.TIME_PROCESS) * 1000.0
+		r_cpu += RenderingServer.viewport_get_measured_render_time_cpu(vp_rid) + RenderingServer.get_frame_setup_time_cpu()
+		r_gpu += RenderingServer.viewport_get_measured_render_time_gpu(vp_rid)
 		n += 1
 		var sec := (ora - t0) / 1e6
 		if sec - ultimo_mb > 60.0 and regole.stato == RegoleBase.GIOCO and not regole.multiball:
@@ -244,13 +285,20 @@ func _misura(durata: float) -> void:
 				vista.regia.evento("festa", Vector2.ZERO)
 		if sec - ultimo_log >= 10.0:
 			ultimo_log = sec
-			print("MISURA " + _riassunto_tempi(blocco) + " | fisica %.2f ms | processo+attesa %.2f ms | palline %d | memoria %.0f MB | video %.0f MB | disegni %d | t=%d s" % [
-				fis / maxf(n, 1), dis / maxf(n, 1), tavolo.palline.size(), OS.get_static_memory_usage() / 1048576.0,
+			print("MISURA " + _riassunto_tempi(blocco) + " | fisica %.2f ms | processo+attesa %.2f ms | disegno cpu %.2f ms | gpu %.2f ms | palline %d | memoria %.0f MB | video %.0f MB | disegni %d | t=%d s" % [
+				fis / maxf(n, 1), dis / maxf(n, 1), r_cpu / maxf(n, 1), r_gpu / maxf(n, 1), tavolo.palline.size(), OS.get_static_memory_usage() / 1048576.0,
 				Performance.get_monitor(Performance.RENDER_VIDEO_MEM_USED) / 1048576.0,
 				RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TOTAL_DRAW_CALLS_IN_FRAME), int(sec)])
+			var cr: Array = []
+			for k in Vista2D.tempi:
+				cr.append("%s %.2f" % [k, float(Vista2D.tempi[k]) / maxf(n, 1)])
+			print("TEMPI ms per fotogramma: " + " | ".join(PackedStringArray(cr)))
+			Vista2D.tempi.clear()
 			blocco.clear()
 			fis = 0.0
 			dis = 0.0
+			r_cpu = 0.0
+			r_gpu = 0.0
 			n = 0
 	print("MISURA_FINE " + _riassunto_tempi(tutti) + " | durata %d s" % int(durata))
 	get_tree().quit()
@@ -448,8 +496,31 @@ func _unhandled_input(e: InputEvent) -> void:
 			KEY_F8: regole.avvia_multiball(2)
 			KEY_F11: regole.nuova_partita()
 
+## 01/12: riquadro di DEBUG (GIOCA con «Debug» acceso nell'editor, o --debug): quale motore muove la pallina, FPS,
+## tempo di calcolo della fisica, palline in gioco e i tasti di prova. Mai nella modalità normale.
+func _pannello_debug() -> void:
+	var cl := CanvasLayer.new()
+	cl.layer = 100
+	add_child(cl)
+	var l := Label.new()
+	l.position = Vector2(8, 8)
+	l.add_theme_font_size_override("font_size", 14)
+	l.add_theme_color_override("font_color", Color(0.6, 1.0, 0.6))
+	l.add_theme_color_override("font_outline_color", Color.BLACK)
+	l.add_theme_constant_override("outline_size", 4)
+	l.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	cl.add_child(l)
+	var tm := Timer.new()
+	tm.wait_time = 0.5
+	tm.autostart = true
+	tm.timeout.connect(func():
+		l.text = "DEBUG\nMotore: %s\nFPS %d | fisica %.2f ms per fotogramma\nPalline in gioco: %d\nF6 nuova pallina · F8 multiball · F11 nuova partita" % [
+			tavolo.descrizione_motore(), Engine.get_frames_per_second(),
+			Performance.get_monitor(Performance.TIME_PHYSICS_PROCESS) * 1000.0, tavolo.palline.size() if "palline" in tavolo else 0])
+	add_child(tm)
+
 ## Comandi touch (telefono): metà sinistra = paletta sinistra, metà destra = paletta destra; con la pallina nella
-## corsia di lancio, la metà destra in basso carica la molla (tieni premuto) e lancia (lascia). Fuori partita: START.
+## corsia di lancio, l'angolo in basso a destra (corsia) carica la molla (tieni premuto) e lancia (lascia). Fuori partita: START.
 ## (I pulsanti del menu e della telecamera prendono il tocco prima: questa funzione riceve solo il resto.)
 func _tocco(e: InputEvent) -> void:
 	var dim := get_viewport().get_visible_rect().size
@@ -468,7 +539,8 @@ func _tocco(e: InputEvent) -> void:
 				return
 			var destra: bool = e.position.x > dim.x * 0.5
 			var azione := "paletta_dx" if destra else "paletta_sx"
-			if destra and tavolo.aspetta_molla() and e.position.y > dim.y * 0.45:
+			# basso a destra, vicino alla corsia (prima: tutta la metà destra sotto il 45%, e la paletta destra non rispondeva)
+			if destra and tavolo.aspetta_molla() and e.position.x > dim.x * 0.76 and e.position.y > dim.y * 0.5:
 				azione = "lancio"
 				tavolo.inizia_carica()
 			else:

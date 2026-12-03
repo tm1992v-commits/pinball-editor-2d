@@ -12,7 +12,9 @@ mid-range Android phone as the measured test bench, desktop PCs).
 It is **not** a 3D pinball. Depth is simulated (heights, shadows, baked 3D-looking pieces).
 
 ## Technology
-- **Godot 4.7.2**, GDScript only, no external libraries. Units: **millimetres**. Physics: 240 steps/s.
+- **Godot 4.7.2** for development and tests (the plugin works from Godot 4.5). GDScript plus an optional native
+  C++ library (GDExtension built with godot-cpp, MIT) that runs the original GPL physics and light code of VPX
+  (D-034). Units: **millimetres**. Physics: VPX engine fixed 1 ms step; editor engine 240 steps/s.
 - Names of files and functions are in **Italian** (the project was born in Italian); documentation for
   contributors is in English. A short glossary is in `project/ARCHITECTURE.md`.
 - Visual Pinball X (VPX) is the main technical reference. Only files verified as **GPL-3.0-or-later** may be
@@ -34,12 +36,14 @@ It is **not** a 3D pinball. Depth is simulated (heights, shadows, baked 3D-looki
 | `docs/testing/` | test matrix, physics and performance tests, benchmarks, hardware |
 
 ## Reading order at the start of every session
-1. `project/NEXT_SESSION.md` – where the last session stopped and the exact next action.
+1. `project/NEXT_SESSION.md` – where the last session stopped and the session goal.
 2. `project/PROJECT_STATE.md` – real state of every component.
 3. `project/PROJECT_DECISIONS.md` – binding decisions (never change them without the owner's approval).
-4. `project/PROJECT_ROADMAP.md` and `project/TASK_BOARD.md` – order of work and open tasks.
-5. Last entries of `project/SESSION_LOG.md`.
+4. `project/TASK_BOARD.md` (and `project/ROADMAP.md` when planning) – open tasks and order of work.
+5. `project/AGENT_WORKFLOW.md` – only when the work is split among sub-agents.
 6. Technical documents of the task you resume; `licensing/` whenever external code is involved.
+
+**Never read `project/history/`** unless the owner explicitly asks («Leggi lo storico» / "Read the history").
 
 Then **check the real repository** (branch, working tree, last commit, untracked files) and compare it with
 `PROJECT_STATE.md`. If documents and code disagree, verify the files, report the difference and only then fix the
@@ -50,8 +54,9 @@ reading order above, check git, pick the open task with the highest priority who
 continue without asking to explain the project again.
 
 ## Closing every session
-Run the relevant tests, then update `PROJECT_STATE.md`, `TASK_BOARD.md`, `SESSION_LOG.md`, `NEXT_SESSION.md`
-(and `PROJECT_ROADMAP.md`, `PROJECT_DECISIONS.md`, `licensing/` when they changed). Make checkpoints (commit +
+Run the relevant tests, then update `PROJECT_STATE.md`, `TASK_BOARD.md` (finished rows → `history/`),
+`REGRESSION_STATUS.md`, and rewrite `NEXT_SESSION.md` (max ~60 lines); `ROADMAP.md`, `PROJECT_DECISIONS.md` and
+`licensing/` only when they changed. Nothing grows without limit: old content moves to `history/`. Make checkpoints (commit +
 NEXT_SESSION) after every task, architectural change, new integration or significant test. Say plainly what
 could not be verified.
 

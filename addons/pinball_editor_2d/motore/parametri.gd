@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 @tool
 ## Parametri centralizzati (autoload "Parametri").
 ## Legge res://addons/pinball_editor_2d/config/gioco.cfg, poi le scelte dell'utente in user://impostazioni.cfg (che hanno la precedenza).

@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 @tool
 ## Cambiano solo colori, font, visuali e testi: ogni tavolo ha la sua sottoclasse MenuGioco che riempie i «ganci» (_gancio).
 ##

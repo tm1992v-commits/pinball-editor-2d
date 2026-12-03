@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 @tool
 ## REGIA A DATI di luci e suoni (Pinball Editor 2D v0.11, 24/11/2026, Fase 6). Tutto scritto nel file del tavolo:
 ##  - ogni LUCE del piano (inserti) ha "luce_modo" (cosa segue), "luce_rif" (quale missione o pezzo), "luce_parte" /
@@ -34,6 +35,7 @@ const COLORI := {"caldo": Color(1.0, 0.85, 0.6), "freddo": Color(0.55, 0.8, 1.0)
 
 ## Cosa segue una luce del piano. 0 spenta, 1 accesa, 2 lampeggia.
 const MODI_LUCE := {"": "solo effetti (nessuna regola)", "accesa": "sempre accesa", "lampeggia": "lampeggia sempre",
+	"gi": "illuminazione generale: accesa con una pallina in gioco (spenta in attesa, nel tilt, senza palline)",
 	"tiro": "GUIDA AL TIRO: lampeggia se la missione chiede questo pezzo", "missione_in_corso": "missione in corso",
 	"missione_fatta": "missione completata", "progresso": "barra: accesa quando la missione arriva a questa parte",
 	"missione_pronta": "missione pronta (lampeggia)", "colpito": "pezzo già colpito in questa pallina",
@@ -160,6 +162,9 @@ static func stato_luce(info: Dictionary, r) -> int:
 	match modo:
 		"accesa":
 			return 1
+		"gi":
+			# 01/12: come «GiOn/GiOff» dei tavoli importati: spenta quando non c'è una pallina in gioco
+			return 1 if r.tavolo != null and not r.tavolo.palline.is_empty() else 0
 		"lampeggia":
 			# v0.34 (28/11): ritmo proprio (dal tavolo importato: schema e passo del lampeggio), es. due lampi brevi ogni
 			# 7 s; prima tutte lampeggiavano 4 volte al secondo e il tavolo sembrava impazzito

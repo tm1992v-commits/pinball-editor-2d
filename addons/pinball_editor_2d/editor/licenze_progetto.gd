@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 @tool
 ## LICENZE, CREDITI e MANIFEST dei pinball (Pinball Editor 2D v0.26).
 ## - Codice (editor e runtime del gioco): GPL-3.0-or-later.

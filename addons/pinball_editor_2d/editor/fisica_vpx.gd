@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 @tool
 ## AVVISO DI COPYRIGHT (GPL-3.0-or-later). La gravità delle rampe (5/7 della gravità di VPX, sfera piena) segue il codice di
 ## Visual Pinball X, Copyright (C) 2000-2026 Visual Pinball development team and contributors, GPL-3.0-or-later
@@ -153,6 +154,20 @@ static func vel_pos(cc: Array, i: int) -> float:
 		return 0.0
 	return Vector2(cc[b][1] - cc[a][1], cc[b][2] - cc[a][2]).length() / (float(cc[b][0]) - float(cc[a][0]))
 
+## Serve a DIRE dove sta la misura, non a caricarla di nascosto.
+static func misura_vicina(cartella: String) -> String:
+	var fuori := cartella.trim_suffix("/").get_base_dir()
+	var d := DirAccess.open(fuori)
+	if d == null:
+		return ""
+	for nome in d.get_directories():
+		if not str(nome).contains("misura"):
+			continue
+		var p := fuori.path_join(str(nome)).path_join("misura2d.json")
+		if FileAccess.file_exists(p):
+			return p
+	return ""
+
 ## Legge misura2d.json (se c'è) e mette nel tavolo i valori misurati. Restituisce un riassunto per il messaggio.
 ## info = editor2d.json già letto (parametri della cottura: angoli delle palette, nomi).
 static func applica(desc: Dictionary, cartella: String, info: Dictionary) -> Dictionary:
@@ -219,9 +234,13 @@ static func applica(desc: Dictionary, cartella: String, info: Dictionary) -> Dic
 		if not desc.get("fisica") is Dictionary:
 			desc["fisica"] = {}
 		desc["fisica"]["paletta_attrito"] = attr.reduce(func(x, y): return x + y) / attr.size()
-	# 2) misure dei tiri giocati nel tavolo vero
+	# 2) misure dei tiri giocati nel tavolo vero (misura2d.json, scritto da vpx_linux/misura_2d.py)
+	# avviso). Una misura trovata in una cartella vicina NON si carica da sola: si indica dove sta e decide chi importa.
 	var f := cartella.path_join("misura2d.json")
 	if not FileAccess.file_exists(f):
+		r["misura_mancante"] = true
+		r["misura_file"] = f
+		r["misura_vicina"] = misura_vicina(cartella)
 		return r
 	var m = JSON.parse_string(FileAccess.get_file_as_string(f))
 	if not m is Dictionary:

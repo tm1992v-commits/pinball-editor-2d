@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 ## BAKE PACKAGE TEST (0.37-dev, 29/11/2026): versioned package with manifest, integrity check and readable result
 ## «riuscita / con avvisi / parziale / non riuscita» (addons/pinball_editor_2d/editor/pacchetto_cottura.gd,
 ## docs/BAKE_PACKAGE_FORMAT.md). Builds a small synthetic bake in user://, never touches real bakes.
@@ -47,6 +48,8 @@ func _prepara() -> void:
 	_scrivi("play2d.json", JSON.stringify({"formato_versione": 1, "larghezza": 40, "altezza": 80, "inv_vp": inv,
 		"pagine_atlante": 2, "parti": [{"nome": "Flipper1", "tipo": "flipper"}]}))
 	_scrivi("editor2d.json", JSON.stringify({"urti": [{"tipo": "linea"}], "fisica": {}}))
+	# R4: la cottura completa ha anche la misura dei tiri (senza, il pacchetto è «con avvisi»: vedi le prove sotto)
+	_scrivi("misura2d.json", JSON.stringify({"tiri": [], "prove": []}))
 	_png("fondo.png", 40, 80)
 	_png("sopra.png", 40, 80)
 	_png("atlas.png", 16, 16)
@@ -60,9 +63,20 @@ func _ready() -> void:
 	var r := P.verifica(cart)
 	_prova("old bake without manifest = «con avvisi» (integrity cannot be checked)", r["esito"] == "con avvisi" and not r["manifesto"], r["testo"])
 	var m := P.scrivi_manifesto(cart, {"programma": "test"})
-	_prova("manifest written with every file", m["ok"] and int(m["file"]) == 7, str(m))
+	_prova("manifest written with every file", m["ok"] and int(m["file"]) == 8, str(m))
 	r = P.verifica(cart)
 	_prova("complete bake with manifest = «riuscita»", r["esito"] == "riuscita" and r["manifesto"], r["testo"])
+	# R4 (03/12): la misura dei tiri (misura2d.json) è un dato che si può perdere: se manca, il pacchetto lo DICE
+	DirAccess.remove_absolute(cart.path_join("misura2d.json"))
+	P.scrivi_manifesto(cart, {"programma": "test"})                 # manifesto rifatto: integrità a posto, manca il dato
+	r = P.verifica(cart)
+	_prova("bake without the measured physics (misura2d.json) = «con avvisi», message names the file",
+		r["esito"] == "con avvisi" and "misura2d.json" in r["testo"], r["testo"])
+	_scrivi("misura2d.json", JSON.stringify({"tiri": [], "prove": []}))
+	P.scrivi_manifesto(cart, {"programma": "test"})
+	r = P.verifica(cart)
+	_prova("measure back in the bake = «riuscita» again (only the file matters here: it is read at import)",
+		r["esito"] == "riuscita", r["testo"])
 	_png("atlas_1.png", 17, 16)
 	r = P.verifica(cart)
 	_prova("changed atlas page = «parziale» (integrity)", r["esito"] == "parziale" and "atlas_1.png" in r["testo"], r["testo"])

@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 @tool
 ## Tavolo fisico 2D GENERICO: costruisce sponde, palette, bumper, fionde, bersagli, buche, passaggi sotterranei,
 ## Nessuna grafica e nessuna regola: segnala gli eventi con `evento` e obbedisce ai comandi delle regole.
@@ -18,6 +19,7 @@ var r_pallina := 13.5
 var tilt := false
 var kickback_accesi := {}           # id kicker di recupero -> true se acceso (più kicker: Flipper Spazio, 22/11)
 var autoplay := false
+var _palline_senza_collisioni := false   # le palline le muove un motore esterno (TavoloVPX): niente corpi dei muri di Godot
 var buche_aperte := {}               # id buca -> false per disattivarla (di base tutte attive)
 
 # --- stato letto da grafica e test
@@ -31,6 +33,13 @@ var rampe := {}                      # id -> Binario
 var passaggi := {}                   # id -> descrizione
 var in_passaggio := {}               # Pallina -> [id passaggio, tempo trascorso, durata]
 var in_portale := {}                 # Pallina -> [id portale d'ingresso, secondi rimasti]
+## R6 (04/12/2026): RITORNI fra buche (teletrasporto). Una buca che nello script del tavolo DISTRUGGE la pallina
+## («NOME.destroyball») e, dopo i suoi timer, un'altra buca che ne CREA una nuova («ALTRO.createball» + «ALTRO.Kick
+## angolo, forza») diventa un ritorno: la pallina entra qui, sparisce (NON è una pallina persa) e dopo il tempo dei timer
+## riappare là, calciata con l'angolo e la forza di VPX. I dati sono in desc["ritorni"] (leggibili e modificabili anche
+## senza script) oppure riconosciuti dallo script (ScriptVPX.ritorni): gli script non si eseguono, si riconoscono.
+var ritorni := {}                    # id buca d'ingresso → {"a": id uscita, "tempo": s, "angolo": °, "forza": mm/s, "inclinazione": °}
+var in_ritorno := {}                 # Pallina → [secondi rimasti, ritorno]
 var portale_dest := {}               # id portale -> id portale da cui esce la pallina (lo decidono le regole)
 var _buche := {}                     # id buca -> descrizione
 var _ultimo_elastico := {}
@@ -39,10 +48,26 @@ var incastri := 0                    # interventi delle sicurezze (obiettivo: 0)
 var registro_incastri: Array = []    # posizioni degli interventi (per correggere la geometria)
 var deviatori := {}                  # id -> true se aperto (la pallina prende il ramo "aperto")
 var porte_aperte := {}               # id -> true se aperta
+## 29/11 (punto C): pezzi che lo script del tavolo VPX mostra/nasconde o abbassa/alza (desc["pezzi_script"], cottura):
+## nome minuscolo -> true se mostrato (visibile e alzato). Il disegno lo legge; le regole lo cambiano con mostra_pezzo()
+var pezzi_mostrati := {}
+signal pezzo_script(nome: String, mostrato: bool)
 var lame_in_b := {}                  # deviatori sul piano: id -> true se nella posizione «b»
+## G6 (a-3, 03/12/2026): SOLIDITÀ comandabile durante la partita (muri, rampe, porte). Una regola dello script, una
+## missione o il progettista accendono/s spengono la collisione di un pezzo SENZA muoverlo, e mai addosso a una pallina:
+## la richiesta resta in attesa finché la pallina non si è allontanata (`_solidi_vogliono`), e una durata («per_ms») fa
+## tornare il pezzo com'era contando sul tempo del gioco (`_solidi_ritorno`).
+var solidi := {}                     # id → true se la collisione è ACCESA adesso (stato vero, non la richiesta)
+var _solidi_parti := {}              # id → [nodo] i corpi da accendere/spegnere
+var _solidi_geo := {}                # id → {"tipo": "muro"|"rampa"|"porta", "punti": PackedVector2Array, "livello": int}
+var _solidi_vogliono := {}           # id → accesso richiesto e non ancora applicato
+var _solidi_ritorno := {}            # id → [istante in cui rimettere com'era, accesso da rimettere]
+var _solidi_spenti := {}             # id → true se all'avvio deve stare spento (solido_iniziale = false)
+var _rami_imbocchi := {}             # nome rampa → [Area2D degli imbocchi]: si spengono con la rampa (imposta_solido)
 var spinner_giri := {}               # id -> giri dell'ultimo passaggio
 var spinner_vel := {}                # id -> velocità di rotazione attuale (giri/s, per la grafica)
 var spinner_verso := {}              # id -> +1 / -1: verso di rotazione (dipende da dove arriva la pallina, 22/11)
+var spinner_angolo := {}             # id -> angolo vero della lamina (rad, 0 = appesa) quando lo dà il motore (VPX); vuoto = la grafica lo ricava da spinner_vel
 var prigionieri := {}                # id prigione -> Array[Pallina] tenute nei posti
 var captive := {}                    # id -> RigidBody2D della pallina prigioniera
 var mobili := {}                     # id -> AnimatableBody2D dei bersagli mobili
@@ -50,6 +75,8 @@ var mobili_via := {}                 # id -> tempo di ritorno dei bersagli mobil
 var t_gioco := 0.0
 var _scatola_nera := Parametri.argomenti.has("scatola_nera")   # prova (sviluppo): storia delle palline negli incastri
 var cancelli_t := {}                   # id cancelletto -> istante dell'ultimo passaggio (per la lamina che si apre)
+var cancello_apertura := {}           # id cancelletto -> apertura 0..1 vera data dal motore (VPX); vuoto = la grafica la ricava da cancelli_t
+var sensori_dentro := {}              # id sensore (rollover) -> quante palline ci stanno sopra adesso (motore VPX: entra/esce); la grafica abbassa il filo
 
 var _coda: Array = []
 var _auto_lancio := -1.0
@@ -82,6 +109,10 @@ var _canale := {}                    # canale di lancio curvo (centro, raggi, an
 
 ## v0.35: fisica PROPRIA DEL TAVOLO (desc["fisica"], es. misurata in VPX con la cottura): solo i valori che ci sono
 ## cambiano, il resto viene da config/gioco.cfg. Tavoli senza «fisica»: tutto come prima.
+## Quale motore muove la pallina (TavoloVPX la ridefinisce): per il pannello di debug e le prove.
+func descrizione_motore() -> String:
+	return "motore dell'editor"
+
 func fis(chiave: String, predefinito: float) -> float:
 	var f = d.get("fisica", {})
 	if f is Dictionary and f.has(chiave):
@@ -97,7 +128,18 @@ var palette_forzate := {}
 func _init(descrizione: Dictionary) -> void:
 	d = descrizione
 
+## Prova (sviluppo, --memoria_dettagli): memoria di Godot a ogni gruppo di pezzi costruito
+func _mem_pezzo(tag: String) -> void:
+	if Parametri.argomenti.has("memoria_dettagli"):
+		print("MEMORIA_PEZZI %-34s %.1f MB" % [tag, OS.get_static_memory_usage() / 1048576.0])
+
 func _ready() -> void:
+	_mem_pezzo("inizio")
+	_prepara_pezzi_script()
+	_carica_ritorni()
+	# G6 (a-3): ogni muro/rampa/porta è comandabile fin da subito (i corpi, quando ci sono, si aggiungono dopo; col
+	# motore VPX i corpi di Godot non si creano affatto: la collisione vera la tiene il motore)
+	_registra_solidi_dal_tavolo()
 	r_pallina = d["raggio_pallina"]
 	Parametri.fisica_tavolo = d.get("fisica", {}) if d.get("fisica") is Dictionary else {}
 	_lancio_pos = d["lancio"]["pos"]
@@ -111,8 +153,12 @@ func _ready() -> void:
 		"gomma": _materiale(Parametri.f("rimbalzo_gomma", 0.62), Parametri.f("attrito_gomma", 0.5), Parametri.f("calo_gomma", 0.3)),
 		"elastico": _materiale(Parametri.f("rimbalzo_elastico", 0.88), Parametri.f("attrito_gomma", 0.5), Parametri.f("calo_gomma", 0.3)),
 	}
-	for m in d["muri"]:
-		_crea_muro(m)
+	# 02/12 (MEM-002): se le palline le muove un motore esterno (VPX) i corpi dei muri di Godot non servono a niente (le palline
+	# non li toccano: ≈ 12 MB sul tavolo pilota); il disegno e le regole usano i dati del tavolo, non questi corpi
+	if not _palline_senza_collisioni:
+		for m in d["muri"]:
+			_crea_muro(m)
+	_mem_pezzo("dopo i muri")
 	_cancello = StaticBody2D.new()
 	_cancello.physics_material_override = _materiali["metallo"]
 	var sc := SegmentShape2D.new()
@@ -135,16 +181,21 @@ func _ready() -> void:
 	for te in d.get("territori", []):
 		if bool(te.get("pallina_sopra", false)):
 			_crea_sensore_territorio(te)
+	_mem_pezzo("dopo bumper fionde elastici")
 	for t in d["bersagli"]:
 		_crea_bersaglio(t)
 	for p in d["passaggi"]:
 		passaggi[p["id"]] = p
+	_mem_pezzo("dopo i bersagli")
 	for b in d["buche"]:
 		_crea_buca(b)
+	_mem_pezzo("dopo le buche")
 	for r in d["rampe"]:
 		# Pinball Editor 2D v0.30: «punti_gioco» = la rampa con le salite e discese degli incroci (se ci sono)
 		var bin := Binario.new(r["id"], r["punti_gioco"] if r.get("punti_gioco") is Array and not r["punti_gioco"].is_empty() else r["punti"])
 		bin.livello = _liv(r)
+		# G6 (a-3): ogni rampa è comandabile (anche quella che non ha sponde solide: si spengono gli imbocchi)
+		_registra_solido(str(r["id"]), "rampa", null, r)
 		# v0.35: attrito di Coulomb della rampa come in VPX (dal pezzo VPX o dal suo materiale); 0,3 = predefinito di VPX
 		var fv = r.get("fisica_vpx")
 		bin.attrito_vpx = float(fv.get("attrito", 0.3)) if fv is Dictionary else float(r.get("attrito_vpx", 0.3))
@@ -168,6 +219,7 @@ func _ready() -> void:
 		if bool(r.get("due_sensi", false)) and absf(float(r["punti"][r["punti"].size() - 1].z) - bin.quota_fine) < 1.0:
 			_crea_ingresso_rampa(bin, true)
 		_crea_solido_rampa(bin, r)
+	_mem_pezzo("dopo le rampe")
 	# chi torna indietro da un binario concatenato risale nel binario da cui arrivava
 	for r in d["rampe"]:
 		if r.get("prosegue_in", "") != "" and rampe.has(r["prosegue_in"]):
@@ -182,6 +234,7 @@ func _ready() -> void:
 			rampe[inn["a"]].innesti.append({"s": float(inn["sa"]), "verso": inn["b"], "s_dest": float(inn["sb"]), "id": inn["id"], "devia": str(inn.get("devia", "alterna"))})
 			rampe[inn["b"]].innesti.append({"s": float(inn["sb"]), "verso": inn["a"], "s_dest": float(inn["sa"]), "id": inn["id"], "devia": str(inn.get("devia", "alterna"))})
 			deviatori[inn["id"]] = str(inn.get("devia", "alterna")) == "sempre"
+	_mem_pezzo("dopo i sensori")
 	for po in d.get("porte", []):
 		_crea_porta(po)
 	for la in d.get("lame", []):
@@ -197,6 +250,7 @@ func _ready() -> void:
 	var kb = d.get("kickback", [])
 	for k in (kb if kb is Array else [kb]):
 		_crea_kickback(k)
+	_mem_pezzo("dopo porte spinner cancelli captive")
 	for p in d["palette"]:
 		palette[p["id"]] = _crea_paletta(p)
 		_auto[p["id"]] = 0.0
@@ -209,6 +263,9 @@ func _ready() -> void:
 				_campi_da_sensore[str(sid)] = []
 			_campi_da_sensore[str(sid)].append(cp["id"])
 	_canale = d["lancio"].get("canale", {})
+	# G6 (a-5): i pezzi che all'avvio devono stare spenti (solido_iniziale = false) si spengono ADESSO, prima che esista
+	# una pallina: nessuna collisione nuova rispetto a prima, nessun cambio addosso a qualcuno
+	_applica_solidi_spenti()
 	var dim: Vector2 = d["dimensioni"]
 	var scarico := _area(Vector2(_corsia_x * 0.5, dim.y + 45), _rett(Vector2(_corsia_x + 40, 40)))
 	scarico.body_entered.connect(func(b):
@@ -234,6 +291,7 @@ func _crea_muro(m: Dictionary) -> void:
 	corpo.collision_layer = Pallina.bit(_liv(m))
 	corpo.physics_material_override = _materiali[m["tipo"]]
 	corpo.set_meta("id", m.get("id", ""))
+	_registra_solido(str(m.get("id", "")), "muro", corpo, m)
 	var linea: PackedVector2Array = m["punti"]
 	# Pinball Editor 2D v0.17: muro PIENO = tutta la forma è un blocco (fianco di un piano rialzato visto dal tavolo)
 	if m.get("pieno", false) and linea.size() >= 3:
@@ -603,6 +661,8 @@ func _prova_buca(b: Pallina, info: Dictionary) -> void:
 		_entra_passaggio(b, passaggi[info["passaggio"]], info["id"])
 	elif info["tipo"] == "prigione":
 		_entra_prigione(b, info)
+	elif ritorni.has(str(info["id"])):
+		_entra_ritorno(b, ritorni[str(info["id"])], info)
 	elif info["tipo"] == "portale":
 		# PORTALE (Flipper Spazio): la pallina sparisce nel portale e dopo un attimo esce da questo o da un altro
 		b.nascondi(info["pos"])
@@ -613,6 +673,73 @@ func _prova_buca(b: Pallina, info: Dictionary) -> void:
 		b.tieni(info["pos"])
 		_tenute[b] = [info["tempo"], info]
 		_segnala("buca", info["id"], info["pos"])
+
+## R6 (04/12/2026): I RITORNI FRA BUCHE. Prima quelli scritti nel tavolo (desc["ritorni"]: leggibili e modificabili
+## anche da chi progetta un tavolo senza script), poi quelli riconosciuti dallo script del tavolo VPX.
+## Nello script i pezzi hanno il nome di VPX: qui si traducono negli id delle buche dell'editor (campo «vpx»).
+func _carica_ritorni() -> void:
+	ritorni = {}
+	for r in d.get("ritorni", []):
+		if r is Dictionary and str(r.get("da", "")) != "":
+			ritorni[str(r["da"])] = r
+	if not ritorni.is_empty():
+		return
+	var sv: Dictionary = d["vpx_script"] if d.get("vpx_script") is Dictionary else {}
+	var da_script: Dictionary = sv.get("ritorni", {})
+	if da_script.is_empty():
+		# tavoli importati prima del 04/12/2026: i ritorni non erano salvati nel tavolo → si rileggono dallo script del pack
+		var pack := str(d.get("vpx_pack", ""))
+		if pack == "" or not FileAccess.file_exists(pack.path_join("script.vbs")):
+			return
+		da_script = ScriptVPX.analizza(pack).get("ritorni", {})
+	if da_script.is_empty():
+		return
+	var buca_di_vpx := {}
+	for bu in d.get("buche", []):
+		if str(bu.get("vpx", "")) != "":
+			buca_di_vpx[str(bu["vpx"]).to_lower()] = bu
+	for chi in da_script:
+		var r: Dictionary = da_script[chi]
+		var entrata: Dictionary = buca_di_vpx.get(str(chi), {})
+		var uscita: Dictionary = buca_di_vpx.get(str(r.get("a", "")), {})
+		if entrata.is_empty() or uscita.is_empty():
+			continue
+		var k: Array = r.get("kick", [0.0, 0.0, 0.0])
+		ritorni[str(entrata["id"])] = {
+			"da": str(entrata["id"]), "a": str(uscita["id"]),
+			"tempo": float(r.get("tempo_ms", 0)) / 1000.0,
+			"angolo": float(k[0]) if k.size() > 0 else 0.0,
+			"forza": _forza_vpx_mm(float(k[1]) if k.size() > 1 else 0.0),
+			"inclinazione": float(k[2]) if k.size() > 2 else 0.0,
+			"vpx": [chi, str(r.get("a", ""))],
+		}
+
+## La forza di un calcio: in VPX è in unità VPX per 10 ms; qui si gioca in mm/s (1 unità = 0,53975 mm, 100 passi/s).
+func _forza_vpx_mm(forza: float) -> float:
+	return forza * 0.53975 * 100.0
+
+## R6: la pallina entra nella buca di un ritorno: sparisce e ricomparirà dall'altra parte dopo il tempo dei timer.
+func _entra_ritorno(b: Pallina, r: Dictionary, info: Dictionary) -> void:
+	b.nascondi(info["pos"])
+	in_ritorno[b] = [float(r.get("tempo", 0.0)), r]
+	_segnala("buca", str(info["id"]), info["pos"])
+
+## R6: la velocità del calcio di ritorno, in mm/s, con la formula di VPX (vpx_linux/sorgente/src/parts/kicker.cpp,
+## Kicker::KickXYZ: «anglerad = ANGTORAD(angle)», angolo 0 = verso −Y, vel = (sin a · v, −cos a · v, sin(inclinazione) · v)).
+func _vel_ritorno(r: Dictionary) -> Vector2:
+	var a := deg_to_rad(float(r.get("angolo", 0.0)))
+	return Vector2(sin(a), -cos(a)) * float(r.get("forza", 0.0))
+
+## R6: la pallina riappare dalla buca d'uscita, calciata. Con il motore dell'editor è la STESSA pallina; il motore VPX la
+## distrugge e la ricrea (DestroyBall/CreateBall come VPX): lo fa TavoloVPX._esci_ritorno.
+func _esci_ritorno(b: Pallina, r: Dictionary) -> void:
+	var dest: Dictionary = _buche.get(str(r.get("a", "")), {})
+	if dest.is_empty():
+		_scarica(b)                     # dati incompleti: la pallina non si perde nel nulla
+		return
+	b.riappari(Vector2(dest["pos"]), _vel_ritorno(r))
+	b.ignora_buche = 0.8
+	_segnala("buca", str(dest["id"]), Vector2(dest["pos"]))
 
 ## Passaggio sotterraneo: la pallina sparisce, viaggia sotto il piano lungo un percorso (a velocità costante,
 ## così la grafica e le luci possono seguirla) e riappare dall'uscita con direzione e velocità coerenti.
@@ -694,6 +821,7 @@ func _pareti_rampa(bin: Binario, i0: int, i1: int, lv: int, aperto_inizio: bool,
 	corpo.collision_layer = Pallina.bit(lv)
 	corpo.physics_material_override = _materiali["metallo"]
 	corpo.set_meta("rampa_solida", bin.nome)
+	_registra_solido(bin.nome, "rampa", corpo, _info_rampe[bin.nome])
 	var invito: float = float(_info_rampe[bin.nome].get("invito", INVITO_RAMPA))
 	var lati := {1.0: PackedVector2Array(), -1.0: PackedVector2Array()}
 	for k in range(i0, i1 + 1):
@@ -746,6 +874,10 @@ func _crea_ingresso_rampa(r: Binario, dall_uscita := false) -> void:
 	if r.larga():
 		largo_bocca = maxf(largo_bocca, 2.0 * r.mezza(r.lunghezza if dall_uscita else 0.0) - 6.0)   # nastro: tutta la bocca
 	var area := _area(bocca + dir * 4.0, _rett(Vector2(largo_bocca, 10)), dir.angle() + PI / 2.0, r.livello_fine if dall_uscita else r.livello)
+	# G6 (a-3): l'imbocco fa parte della collisione della rampa: spegnendo la rampa la pallina non ci sale più
+	if not _rami_imbocchi.has(r.nome):
+		_rami_imbocchi[r.nome] = []
+	_rami_imbocchi[r.nome].append(area)
 	area.body_entered.connect(func(b):
 		if not _e_pallina(b):
 			return
@@ -766,9 +898,13 @@ func _crea_ingresso_rampa(r: Binario, dall_uscita := false) -> void:
 
 func _crea_sensore(info: Dictionary) -> void:
 	var a := _area(info["pos"], _rett(info["dim"]), 0.0, _liv(info))
-	var dir: Vector2 = info["dir"]
+	# G6-E (03/12): «dir» = il verso che conta (tavoli dell'editor). Un sensore SENZA verso (i trigger importati da VPX,
+	# che non hanno verso: l'evento arriva quando la pallina entra, da qualunque parte) conta ogni passaggio. Prima qui
+	# `info["dir"]` era obbligatorio e con il (0,1) scritto dall'importazione l'evento arrivava solo in discesa: la
+	# pallina che saliva nella corsia di lancio non faceva aprire il passaggio e restava chiusa dentro la corsia.
+	var dir: Vector2 = Vector2(info.get("dir", Vector2.ZERO))
 	a.body_entered.connect(func(b):
-		if _e_pallina(b) and not b.sul_binario() and not b.nascosta and b.linear_velocity.dot(dir) > 0.0:
+		if _e_pallina(b) and not b.sul_binario() and not b.nascosta and (dir == Vector2.ZERO or b.linear_velocity.dot(dir) > 0.0):
 			_segnala("sensore", info["id"], info["pos"]))
 
 ## Kicker di recupero nella corsia esterna: di base rimanda su la pallina; con "passaggio" la pallina passa sotto il
@@ -940,6 +1076,19 @@ func genera_pallina(pos: Vector2, vel: Vector2) -> Pallina:
 		b.set_meta("eccezione", false)
 	return b
 
+## Prove (R6, 04/12/2026): quota del CENTRO della pallina in mm sopra il piano di gioco, e velocità in mm/s.
+## Con il motore dell'editor la quota non esiste (i muri sono solidi a ogni altezza): vale 0.
+func quota_pallina(_b: Pallina) -> float:
+	return 0.0        # il motore dell'editor non ha quote: i muri sono solidi a ogni altezza (col motore VPX: TavoloVPX)
+
+func velocita_pallina(b: Pallina) -> Vector2:
+	return b.linear_velocity
+
+## Prove (R6): mette una pallina già creata alla quota voluta (mm sopra il piano), come se fosse lì dall'inizio
+## (col motore dell'editor non c'è niente da fare: la quota non esiste).
+func imposta_quota_pallina(_b: Pallina, _quota_mm: float) -> void:
+	pass
+
 func _su_binario_finito(b: Pallina, bin: Binario, completato: bool) -> void:
 	if completato:
 		# binari concatenati: in fondo la pallina passa sul binario seguente (scelto dal deviatore, se c'è).
@@ -1028,8 +1177,40 @@ func _crea_porta(info: Dictionary) -> void:
 	_porte[info["id"]] = corpo
 	_info_porte[info["id"]] = info
 	porte_aperte[info["id"]] = bool(info.get("aperta", false))
-	if str(info.get("apre_con", "missioni")) != "missioni":
+	# G6 (a-3): anche le porte rispondono a imposta_solido(id, …) (acceso = chiusa). Lo stato iniziale è «aperta».
+	_registra_solido(str(info["id"]), "porta", corpo, {"punti": linea, "livello": _liv(info),
+		"solido_iniziale": not bool(info.get("aperta", false))})
+	# G6-F: una porta è «automatica» se si apre da sola O se si richiude con un sensore (chiude_con): la seconda serve
+	# anche alle porte che si aprono solo con le missioni.
+	if str(info.get("apre_con", "missioni")) != "missioni" or not _chiude_con(info).is_empty():
 		_porte_auto[info["id"]] = info
+
+## G6-F: i sensori che RICHIUDONO una porta, dalla riga «chiude_con» del tavolo (uno o più; accetta anche un nome solo).
+static func _chiude_con(info: Dictionary) -> Array:
+	var v = info.get("chiude_con", [])
+	if v is String:
+		return [v] if v != "" else []
+	var out: Array = []
+	if v is Array or v is PackedStringArray:
+		for x in v:
+			if str(x) != "":
+				out.append(str(x))
+	return out
+
+## Apre (aperta = true) o chiude una porta passando dalla stessa strada di `imposta_solido`, così il motore in uso riceve
+## il comando (Godot: le forme della porta; motore VPX: la collisione del suo mondo). Aprire è immediato, come
+## «Muro.Collidable = 0» dello script di VPX (la pallina che arriva non deve trovare il muro); chiudere passa da
+## `imposta_solido` e quindi aspetta che nessuna pallina sia sulla linea (mai chiudere addosso a una pallina).
+func _porta_stato(id: String, aperta: bool) -> void:
+	if not solidi.has(id) or bool(porte_aperte.get(id, false)) == aperta:
+		return
+	if aperta:
+		solidi[id] = false
+		_solidi_vogliono.erase(id)
+		_applica_solido(id, false)
+		apri_porta(id, true)
+	else:
+		imposta_solido(id, true)
 
 # ---------------------------------------------------------------- v0.32 BARRA MOBILE / PORTA AUTOMATICA
 ## cerniera e si apre SOLO quando lo decide il progettista ("apre_con"):
@@ -1037,27 +1218,37 @@ func _crea_porta(info: Dictionary) -> void:
 ##   "pallina"  = quando una pallina arriva dal lato scelto ("lato_pallina": sinistra / destra / tutti, rispetto al
 ##                verso inizio→fine della barra): è un passaggio che si apre da un lato solo
 ##   "colpo"    = quando la pallina colpisce il pezzo "pezzo" (nome) · e resta aperta "tempo_aperta" secondi.
-## Si richiude da sola (apri_porta aspetta che nessuna pallina sia sulla linea: mai una pallina dentro la barra).
+## Si richiude da sola quando il tempo è finito (chiude_con: oppure quando la pallina passa sul sensore di chiusura).
+## G6-F: apertura e chiusura passano da `_porta_stato` (e quindi da `imposta_solido`), così valgono in TUTTI i motori:
+## prima l'apertura toccava solo le forme di Godot e col motore VPX la porta restava chiusa davvero.
 var _porte_auto := {}                # id -> info delle porte che si aprono da sole
 var porte_fino := {}                 # id -> istante (t_gioco) in cui si richiude
 
 func _apri_per(id: String, secondi: float) -> void:
 	porte_fino[id] = maxf(float(porte_fino.get(id, 0.0)), t_gioco + secondi)
 	if not porte_aperte[id]:
-		apri_porta(id, true)
+		_porta_stato(id, true)
 
 func _porte_su_evento(tipo: String, id: String) -> void:
+	if id == "":
+		return
 	for pid in _porte_auto:
 		var info: Dictionary = _porte_auto[pid]
+		# G6-F: il sensore di chiusura (chiude_con) richiude la porta, come il «Muro.Collidable = 1» dello script
+		if _chiude_con(info).has(id):
+			porte_fino.erase(pid)
+			_porta_stato(pid, false)
+			continue
 		match str(info.get("apre_con", "")):
 			"lancio":
 				if tipo == "lancio":
 					_apri_per(pid, float(info.get("tempo_aperta", 2.5)))
 			"colpo":
-				if id != "" and id == str(info.get("pezzo", "")):
+				if id == str(info.get("pezzo", "")):
 					_apri_per(pid, float(info.get("tempo_aperta", 5.0)))
 
-## Ogni passo: apre per la pallina che arriva dal lato giusto; richiude quando il tempo è finito.
+## Ogni passo: apre per la pallina che arriva dal lato giusto; richiude quando il tempo è finito (o quando passa sul
+## sensore di chiusura, vedi `_porte_su_evento`).
 func _porte_passo() -> void:
 	for pid in _porte_auto:
 		var info: Dictionary = _porte_auto[pid]
@@ -1079,7 +1270,7 @@ func _porte_passo() -> void:
 					_apri_per(pid, float(info.get("tempo_aperta", 0.8)))
 		if porte_aperte[pid] and t_gioco > float(porte_fino.get(pid, 0.0)) and porte_fino.has(pid):
 			porte_fino.erase(pid)
-			apri_porta(pid, false)
+			_porta_stato(str(pid), false)
 
 ## DEVIATORE SUL PIANO («lama», Pinball Editor 2D v0.15, 24/11): lamina di metallo che ruota sul suo perno tra due
 ## posizioni (angolo_a, angolo_b) e manda la pallina da una parte o dall'altra. "cambia" = "colpo" (cambia lato ogni
@@ -1155,6 +1346,129 @@ func _pallina_vicino_a(linea: PackedVector2Array, dist: float, liv: int) -> bool
 			if Geometry2D.get_closest_point_to_segment(b.global_position, linea[i], linea[i + 1]).distance_to(b.global_position) < dist:
 				return true
 	return false
+
+# ================================================================ G6 (a-3): solidità comandabile durante la partita
+## Registra tutti i pezzi con collisione comandabile leggendoli dal tavolo (prima che i corpi di Godot esistano, e anche
+## quando non si creano: motore VPX). I muri che la pallina attraversa per altezza (`passa_pallina`) NON si registrano:
+## non hanno collisione da accendere.
+func _registra_solidi_dal_tavolo() -> void:
+	for m in d.get("muri", []):
+		if m is Dictionary and not bool(m.get("passa_pallina", false)):
+			_registra_solido(str(m.get("id", "")), "muro", null, m)
+	for r in d.get("rampe", []):
+		if r is Dictionary:
+			_registra_solido(str(r.get("id", "")), "rampa", null, r)
+	for po in d.get("porte", []):
+		if po is Dictionary:
+			_registra_solido(str(po.get("id", "")), "porta", null, {"punti": po.get("punti", PackedVector2Array()),
+				"solido_iniziale": not bool(po.get("aperta", false)), "livello": int(po.get("livello", 0))})
+
+## Registra un pezzo la cui collisione si può accendere/spegnere (muro, rampa, porta). `info` = il dizionario del pezzo:
+## `solido_iniziale` (assente = acceso, così i tavoli già salvati non cambiano).
+func _registra_solido(id: String, tipo: String, nodo: Node, info: Dictionary) -> void:
+	if id == "":
+		return
+	if not _solidi_parti.has(id):
+		_solidi_parti[id] = []
+	if nodo != null:
+		_solidi_parti[id].append(nodo)
+	var punti := PackedVector2Array()
+	if info.get("punti") is PackedVector2Array:
+		punti = info["punti"]
+	elif info.get("controllo") is PackedVector2Array:
+		punti = info["controllo"]
+	_solidi_geo[id] = {"tipo": tipo, "punti": punti, "livello": int(info.get("livello", 0))}
+	var iniziale := bool(info.get("solido_iniziale", true))
+	solidi[id] = iniziale
+	if not iniziale:
+		_solidi_spenti[id] = true
+
+## Spegne subito i pezzi che all'avvio devono stare spenti (chiamata alla fine di _ready, prima che esistano palline).
+func _applica_solidi_spenti() -> void:
+	for id in _solidi_spenti:
+		solidi[id] = false
+		_applica_solido(id, false)
+	_solidi_spenti.clear()
+
+## Accende (true) o spegne (false) la collisione di un pezzo, come «PEZZO.Collidable = 1/0» dello script.
+## per_ms > 0: il pezzo torna com'era dopo quel tempo (contato sul tempo del gioco).
+## Restituisce false se l'id non è un pezzo con collisione comandabile.
+## REGOLA: mai addosso a una pallina — se una pallina è sul pezzo il cambio resta in attesa e lo fa `_solidi_passo`.
+func imposta_solido(id: String, acceso: bool, per_ms := 0) -> bool:
+	if not solidi.has(id):
+		return false
+	if per_ms > 0:
+		_solidi_ritorno[id] = [t_gioco + float(per_ms) / 1000.0, not acceso]
+	_solidi_vogliono[id] = acceso
+	_prova_solido(id)
+	return true
+
+## Stato vero della collisione del pezzo (false = attraversabile, o id sconosciuto).
+func solido_acceso(id: String) -> bool:
+	return bool(solidi.get(id, false))
+
+## Ci sono cambi di collisione in attesa per colpa di una pallina addosso? (prove e pannello di debug)
+func solidi_in_attesa() -> Array:
+	return _solidi_vogliono.keys()
+
+func _prova_solido(id: String) -> void:
+	if not _solidi_vogliono.has(id):
+		return
+	var acceso := bool(_solidi_vogliono[id])
+	if bool(solidi.get(id, not acceso)) == acceso:
+		_solidi_vogliono.erase(id)
+		return
+	if _pallina_addosso(id):
+		return                     # aspetta: mai cambiare la collisione sotto una pallina
+	_solidi_vogliono.erase(id)
+	solidi[id] = acceso
+	_applica_solido(id, acceso)
+	if str(_solidi_geo.get(id, {}).get("tipo", "")) == "porta":
+		apri_porta(id, not acceso)  # le porte hanno la loro strada (aspetta da sola e il disegno mostra il varco)
+
+## Accende/spegne le forme SENZA muovere il corpo (il pezzo resta dov'è: cambia solo se la pallina lo attraversa).
+## Nel motore VPX questa funzione è sovrascritta: la collisione vera la tiene il motore, non Godot.
+func _applica_solido(id: String, acceso: bool) -> void:
+	if str(_solidi_geo.get(id, {}).get("tipo", "")) == "porta":
+		return                     # le porte: le gestisce apri_porta (attende e aggiorna il disegno)
+	for n in _solidi_parti.get(id, []):
+		if not is_instance_valid(n):
+			continue
+		for c in n.get_children():
+			if c is CollisionShape2D or c is CollisionPolygon2D:
+				c.set_deferred("disabled", not acceso)
+	# una rampa spenta non prende più la pallina: si spengono anche i suoi imbocchi (in VPX è la collisione che manca)
+	for area in _rami_imbocchi.get(id, []):
+		if is_instance_valid(area):
+			area.set_deferred("monitoring", acceso)
+
+## Ogni passo: cambi in attesa che ora si possono fare, e ritorni a tempo scaduti.
+func _solidi_passo() -> void:
+	if _solidi_ritorno.is_empty() and _solidi_vogliono.is_empty():
+		return
+	for id in _solidi_ritorno.keys():
+		if t_gioco >= float(_solidi_ritorno[id][0]):
+			var v := bool(_solidi_ritorno[id][1])
+			_solidi_ritorno.erase(id)
+			imposta_solido(str(id), v)
+	for id in _solidi_vogliono.keys():
+		_prova_solido(str(id))
+
+## C'è una pallina addosso al pezzo? Per un muro/porta: vicino alla sua linea. Per una rampa: una pallina sul suo
+## binario (o sul binario che la precede), perché sono le sue sponde che si spengono.
+func _pallina_addosso(id: String) -> bool:
+	var g: Dictionary = _solidi_geo.get(id, {})
+	if str(g.get("tipo", "")) == "rampa":
+		for b in palline:
+			if not is_instance_valid(b) or b.nascosta or b.binario == null:
+				continue
+			if b.binario.nome == id or (b.binario.precedente != null and b.binario.precedente.nome == id):
+				return true
+		return false
+	var punti: PackedVector2Array = g.get("punti", PackedVector2Array())
+	if punti.size() < 2:
+		return false
+	return _pallina_vicino_a(punti, r_pallina + 3.0, int(g.get("livello", 0)))
 
 # ================================================================ spinner
 ## Spinner: lamina che gira quando la pallina passa; più veloce passa, più giri (e punti).
@@ -1290,6 +1604,25 @@ func _contatto_mobile(b: Pallina, corpo: Node) -> void:
 		corpo.set_deferred("collision_layer", 0)
 
 ## Il bersaglio mobile è in campo (false = colpito, sparito per qualche secondo).
+## Pezzo dello script: mostrato (Visible = 1 / IsDropped = 0) o nascosto. Il motore VPX toglie anche le sue collisioni
+## se lo script lo abbassa (TavoloVPX); qui solo lo stato per il disegno
+func mostra_pezzo(nome: String, v: bool) -> void:
+	var k := nome.to_lower()
+	if pezzi_mostrati.get(k, null) == v:
+		return
+	pezzi_mostrati[k] = v
+	pezzo_script.emit(k, v)
+
+func pezzo_mostrato(nome: String) -> bool:
+	if pezzi_mostrati.is_empty() and not d.get("pezzi_script", []).is_empty():
+		_prepara_pezzi_script()          # il disegno può chiederlo prima che il tavolo sia pronto
+	return bool(pezzi_mostrati.get(nome.to_lower(), false))
+
+func _prepara_pezzi_script() -> void:
+	pezzi_mostrati.clear()
+	for e in d.get("pezzi_script", []):
+		pezzi_mostrati[str(e.get("nome", "")).to_lower()] = bool(e.get("visibile", true)) and not bool(e.get("abbassato", false))
+
 func mobile_visibile(id: String) -> bool:
 	return not mobili_via.has(id)
 
@@ -1347,6 +1680,7 @@ func _scarica(b: Pallina) -> void:
 	_tenute.erase(b)
 	in_passaggio.erase(b)
 	in_portale.erase(b)
+	in_ritorno.erase(b)
 	for id in prigionieri:
 		prigionieri[id].erase(b)
 	if pallina_in_corsia == b:
@@ -1362,6 +1696,7 @@ func togli_tutte() -> void:
 	_tenute.clear()
 	in_passaggio.clear()
 	in_portale.clear()
+	in_ritorno.clear()
 	for id in prigionieri:
 		prigionieri[id].clear()
 	pallina_in_corsia = null
@@ -1432,6 +1767,7 @@ func _physics_process(delta: float) -> void:
 	t_gioco += delta
 	if not _porte_auto.is_empty():
 		_porte_passo()
+	_solidi_passo()          # G6 (a-3): richieste di collisione in attesa o scadute
 	for id in mobili:
 		var info: Dictionary = mobili[id].get_meta("info")
 		var fase := 0.5 - 0.5 * cos(TAU * t_gioco / float(info["periodo"]))
@@ -1499,6 +1835,16 @@ func _physics_process(delta: float) -> void:
 			b.riappari(info_p["pos"], dir_p * float(info_p["uscita_vel"]))
 			b.ignora_buche = 1.0
 			_segnala("portale_uscita", info_p["id"], info_p["pos"])
+	# R6: ritorni fra buche: allo scadere del tempo la pallina esce dalla buca d'uscita, calciata
+	for b: Pallina in in_ritorno.keys():
+		if not is_instance_valid(b):
+			in_ritorno.erase(b)
+			continue
+		in_ritorno[b][0] -= delta
+		if in_ritorno[b][0] <= 0.0:
+			var r_rit: Dictionary = in_ritorno[b][1]
+			in_ritorno.erase(b)
+			_esci_ritorno(b, r_rit)
 	# passaggi sotterranei: avanzamento e uscita
 	for b: Pallina in in_passaggio.keys():
 		if not is_instance_valid(b):

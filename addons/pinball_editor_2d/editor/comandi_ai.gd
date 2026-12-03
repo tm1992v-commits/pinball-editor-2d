@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 ## Canale dei comandi per l'AI (Pinball Editor 2D v0.1, 23/11/2026): esegue una lista di comandi su un progetto,
 ## SENZA finestra, salva il progetto e scrive un rapporto. Gli stessi comandi dei pulsanti dell'editor.
 ## Uso:

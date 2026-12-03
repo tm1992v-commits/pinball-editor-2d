@@ -1,4 +1,5 @@
 #!/bin/bash
+# SPDX-License-Identifier: GPL-3.0-or-later
 # PROVA DEL PLUGIN (Pinball Editor 2D 0.36): installazione in un progetto Godot NUOVO e vuoto, attivazione,
 # disattivazione e riattivazione, gioco avviato con il plugin attivo. Nessun file personale: il progetto di prova
 # nasce in una cartella temporanea e si cancella alla fine.

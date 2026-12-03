@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 @tool
 ## Regole comuni a tutti i tavoli: partita, palline, punteggio, salva-pallina, bonus di fine pallina,
 ## multiball, tilt, record. Le regole di un tavolo (missioni) estendono questa classe e ridefiniscono

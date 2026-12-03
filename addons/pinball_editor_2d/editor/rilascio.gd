@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 @tool
 ## RILASCIO UFFICIALE di un pinball (Pinball Editor 2D v0.26).
 ## Un pinball distribuito con il sistema ufficiale ha SEMPRE il suo codice sorgente completo e pubblico:
@@ -163,7 +164,8 @@ static func pulisci_commenti(dir: String) -> int:
 			LicenzeProgetto._scrivi(dir.path_join(f), "\n".join(out))
 	return n
 
-const STUB_PUBBLICITA := """## Pubblicità: in questa versione libera non c'è nessuna pubblicità né SDK di terzi (modulo vuoto, mai attivo).
+const STUB_PUBBLICITA := """# SPDX-License-Identifier: GPL-3.0-or-later
+## Pubblicità: in questa versione libera non c'è nessuna pubblicità né SDK di terzi (modulo vuoto, mai attivo).
 ## Chi vuole aggiungerla può farlo nel proprio gioco rispettando le licenze (vedi AI_INSTRUCTIONS.md).
 class_name Pubblicita
 extends Node

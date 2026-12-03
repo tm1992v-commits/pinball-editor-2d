@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 @tool
 ##  - desc["livelli"][n] = {altezza, zona, nome, bordo_aperto}  (n = livello del piano: 1, 2, …)
 ##  - il bordo del piano (muro di livello n tutto intorno) se il bordo è chiuso;
@@ -129,9 +130,23 @@ static func genera(desc: Dictionary) -> void:
 		b["passaggio"] = pid
 	collega_rampe(desc)
 
+## La quota d'inizio di questa rampa è una MISURA (importata da VPX: `z_inizio_prop`) o viene dal disegno?
+## Solo le misure sono intoccabili: le rampe disegnate nell'editor cedono la quota al collegamento.
+static func _quota_misurata(r: Dictionary) -> bool:
+	return r.has("z_inizio_prop")
+
 ## RAMPE COLLEGATE (v0.9.2): una rampa che comincia dove ne finisce un'altra (entro 30 mm, e quella finisce in alto)
 ## ne è il proseguimento; se ne cominciano due, un DEVIATORE che alterna le strade; una rampa che finisce dentro una
 ## buca ci lascia la pallina. Tutto rifatto a ogni modifica (segni "*_auto" e "da_rampa").
+## REGOLA UNICA (G6-G, 04/12) su chi decide la quota d'inizio di una rampa:
+##  - se la quota è MISURATA (rampa importata da VPX: `z_inizio_prop` = height_bottom vero del pezzo) non si tocca mai:
+##    la rampa si collega solo a una che comincia alla stessa quota (entro 15 mm). Se la alzassimo perderebbe il suo
+##    imbocco (Ramp007 del tavolo pilota: comincia a terra e la pallina ci sale dal piano);
+##  - se invece la quota viene dal DISEGNO (rampa dell'editor: il profilo la fa partire da terra e la fine la decide
+##    lui) è solo una conseguenza del disegno: se l'imbocco tocca la fine di un'altra rampa, quella è il suo
+##    proseguimento e la quota gliela dà il collegamento.
+## Così l'editor continua a collegare le rampe disegnate «fine su inizio» come sempre, e le rampe importate non si
+## spostano più dalla loro quota vera.
 static func collega_rampe(desc: Dictionary) -> void:
 	if desc.get("deviatori") is Array:
 		desc["deviatori"] = desc["deviatori"].filter(func(dv): return not (dv is Dictionary and dv.has("da_rampa")))
@@ -142,7 +157,9 @@ static func collega_rampe(desc: Dictionary) -> void:
 			r.erase("prosegue_auto")
 		if r is Dictionary and bool(r.get("inizio_auto", false)):
 			var pz: Array = r["punti"]
-			pz[0] = Vector3(pz[0].x, pz[0].y, 0.0)
+			# G6-D (03/12): si torna alla quota VERA di VPX del pezzo (`z_inizio_prop`, height_bottom dell'importazione),
+			# non a 0: altrimenti il collegamento non sa più a che quota la rampa comincia e la perde
+			pz[0] = Vector3(pz[0].x, pz[0].y, float(r.get("z_inizio_prop", 0.0)))
 			r["punti"] = pz
 			r.erase("inizio_auto")
 			if not bool(r.get("livello_auto", false)):
@@ -159,7 +176,12 @@ static func collega_rampe(desc: Dictionary) -> void:
 			for s in rampe:
 				if s is Dictionary and s != r and s.get("punti", []).size() >= 2:
 					var inizio: Vector3 = s["punti"][0]
-					if Vector2(inizio.x, inizio.y).distance_to(Vector2(fine.x, fine.y)) < 30.0:
+					# G6-G (04/12): vedi la REGOLA UNICA sopra. Si collega sempre una rampa che comincia ALLA STESSA QUOTA
+					# (entro 15 mm, la stessa tolleranza dell'importazione); una rampa a una quota diversa si collega (e si
+					# alza) solo se la sua quota viene dal disegno, non da una misura di VPX.
+					var vicina := Vector2(inizio.x, inizio.y).distance_to(Vector2(fine.x, fine.y)) < 30.0
+					var stessa_quota := absf(inizio.z - fine.z) <= 15.0
+					if vicina and (stessa_quota or not _quota_misurata(s)):
 						dopo.append(s)
 		for s in dopo:
 			var pts: Array = s["punti"]

@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 @tool
 ## Progetto aperto nel Pinball Editor 2D (v0.1, 23/11/2026) e COMANDI che lo modificano.
 ## Ogni modifica passa da `esegui(comando)`: la usano i pulsanti, la tastiera e l'AI (file di comandi). Prima di ogni
@@ -238,7 +239,7 @@ func esegui(c: Dictionary, chi := "utente") -> Dictionary:
 			p.append_array(ControlliEditor.incroci(desc))
 			p.append_array(Incroci.controlli(desc))
 			var pz := ControlliEditor.peso(desc, cartella)
-			r = {"ok": true, "messaggio": "%d punti da controllare (varchi, superfici piatte, incroci delle rampe) · %s" % [p.size(), ControlliEditor.testo_peso(pz)], "problemi": p, "peso": pz}
+			r = {"ok": true, "messaggio": "%d punti da controllare (varchi, superfici piatte, incroci delle rampe) · %s" % [p.size(), ControlliEditor.testo_peso(pz) + "\n" + ControlliEditor.riassunto_peso(pz)], "problemi": p, "peso": pz}
 		_:
 			r = {"ok": false, "messaggio": "comando sconosciuto: " + nome}
 	_diario(chi, c, r)
@@ -1501,6 +1502,11 @@ func _pulisci_immagini() -> void:
 				usate[str(e["immagine"]["nome"])] = true
 	# v0.34: grafica cotta (fotogrammi dei pezzi, molla, pallina)
 	usate[str(desc.get("pallina_img", ""))] = true
+	# G6-C2 (03/12): la MAPPA DELLE QUOTE è un'immagine di servizio (la usa lo shader della pallina per nasconderla dove
+	# un pezzo sta più in alto, e la prova delle rampe): senza questa riga ogni nuova importazione la buttava via, la
+	# pallina sulle rampe non veniva più nascosta e le prove sulle rampe andavano in errore
+	if desc.get("quota_mappa") is Dictionary:
+		usate["cotto_quota"] = true
 	if desc.get("tabellone") is Dictionary:
 		usate[str(desc["tabellone"].get("immagine", ""))] = true
 	for k in PittorePezzi.TIPI + ["inserti"]:

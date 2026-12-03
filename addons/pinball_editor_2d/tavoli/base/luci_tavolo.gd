@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 @tool
 ## Luci di base dei tavoli nuovi del Pinball Editor 2D (versione 0.1, prima della regia a dati): effetti semplici e
 ## colori neutri (bianco caldo e azzurro), da sostituire con la regia del tavolo nella fase «luci».

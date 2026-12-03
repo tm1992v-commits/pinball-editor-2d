@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 // Pinball Editor 2D - bridge to the ORIGINAL VPX hit objects (see ponte_vpx.h). Our own code, GPL-3.0-or-later.
 // The objects are the VPX classes of src/physics/collide.cpp and collideex.cpp (GPLv3+, compiled unchanged):
 // LineSeg, HitCircle, HitLineZ, HitPoint, HitLine3D, HitTriangle, Hit3DPoly. Their HitTest is called as it is.

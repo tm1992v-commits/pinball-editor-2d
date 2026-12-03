@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 @tool
 ## Regole di base dei tavoli nuovi del Pinball Editor 2D (versione 0.1, prima dei mattoncini): partita, 3 palline,
 ## punti per ogni pezzo colpito, bonus, salva-pallina, pallina extra, tilt (tutto da RegoleBase).
@@ -179,9 +180,47 @@ func obiettivo() -> String:
 	return missioni.obiettivo(t) if missioni and stato == GIOCO else ""
 
 ## v0.11: luci del piano che seguono la loro regola (RegiaDati.MODI_LUCE: guida al tiro, missione, barra, multiball…).
+## 02/12 (PERF-007): l'elenco delle luci con regola si prepara UNA volta e le luci con la STESSA regola (stesso modo,
+## riferimento, parte, schema e passo: nel tavolo pilota 43 luci «gi», 29 «colpito»…) si calcolano una volta sola per
+## aggiornamento; prima ogni luce rifaceva tutto (letture di testo, ricerche nelle missioni) 30 volte al secondo.
+## Il risultato è identico a quello di prima (prova: `--verifica_luci`, e test_mattoncini).
+var _luci_regola: Array = []          # [id, indice del gruppo]
+var _gruppi_luce: Array = []          # un'info rappresentante per ogni regola diversa
+var _luci_regola_n := -1              # quante luci c'erano quando l'elenco è stato preparato (se cambia, si rifà)
+
+func _prepara_luci_regola() -> void:
+	_luci_regola = []
+	_gruppi_luce = []
+	var chiavi := {}
+	# 01/12: anche le luci grandi dei tavoli importati (parete, lampi, luci delle situazioni) seguono la loro regola
+	var elenco: Array = (tavolo.d.get("inserti", []) as Array) + (tavolo.d.get("luci_grandi", []) as Array)
+	for info in elenco:
+		if info is Dictionary and str(info.get("luce_modo", "")) != "":
+			var k := "%s|%s|%s|%s|%s|%s" % [info.get("luce_modo", ""), info.get("luce_rif", ""), info.get("luce_parte", ""),
+				info.get("luce_su", ""), info.get("luce_schema", ""), info.get("luce_passo", "")]
+			if not chiavi.has(k):
+				chiavi[k] = _gruppi_luce.size()
+				_gruppi_luce.append(info)
+			_luci_regola.append([info["id"], chiavi[k]])
+	_luci_regola_n = elenco.size()
+
 func stato_luci() -> Dictionary:
+	var n := (tavolo.d.get("inserti", []) as Array).size() + (tavolo.d.get("luci_grandi", []) as Array).size()
+	if n != _luci_regola_n:
+		_prepara_luci_regola()
+	var valori: Array = []
+	valori.resize(_gruppi_luce.size())
+	for i in _gruppi_luce.size():
+		valori[i] = RegiaDati.stato_luce(_gruppi_luce[i], self)
 	var l := {}
-	for info in tavolo.d.get("inserti", []):
+	for e in _luci_regola:
+		l[e[0]] = valori[e[1]]
+	return l
+
+## Prova (sviluppo, `--verifica_luci`): lo stato delle luci come si calcolava prima, una luce alla volta.
+func stato_luci_diretto() -> Dictionary:
+	var l := {}
+	for info in (tavolo.d.get("inserti", []) as Array) + (tavolo.d.get("luci_grandi", []) as Array):
 		if info is Dictionary and str(info.get("luce_modo", "")) != "":
 			l[info["id"]] = RegiaDati.stato_luce(info, self)
 	return l

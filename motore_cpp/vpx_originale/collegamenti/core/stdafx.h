@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 // Pinball Editor 2D - OUR OWN replacement of VPX "core/stdafx.h" (written by us, not copied; GPL-3.0-or-later).
 // VPX's stdafx.h pulls the whole program (Windows, COM, player, renderer). Here: only the standard headers and the
 // few declarations the GPL physics files use, written only from how those GPL files use them.
@@ -46,3 +47,10 @@ class Ball;   // VPX object model of the ball: not used by our engine (pointer o
 #include "physics/hitball.h"
 #include "physics/PhysicsEngine.h"
 #include "math/MeshUtils.h"
+// utils/bulb.cpp (GPLv3+, light fading of VPX) uses the Windows TRUE / FALSE (29/11/2026, luci)
+#ifndef TRUE
+   #define TRUE 1
+#endif
+#ifndef FALSE
+   #define FALSE 0
+#endif

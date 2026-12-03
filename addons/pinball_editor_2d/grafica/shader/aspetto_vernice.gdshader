@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 // Pinball Editor 2D v0.31 – ASPETTO della vernice (dal modo «Sprite spruzzi» di Color Domination, codice di Carmelo).
 // Lo strato dei timbri ha colori pieni; qui si aggiungono ombra (spessore), contorno nero (bordo esterno e confine
 // tra due colori) e un leggero rilievo sul bordo. Si calcola UNA volta per cambiamento (strato cotto), non a ogni

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 // Pinball Editor 2D - OUR OWN minimal stand-in for the VPX flipper part: only the fields that the GPL file
 // physics/hitflipper.cpp reads (written from how hitflipper.cpp uses them, 2026-11-29). GPL-3.0-or-later.
 #pragma once
