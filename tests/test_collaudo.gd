@@ -827,4 +827,56 @@ func _pannello() -> void:
 	ed._apri_cz()
 	await get_tree().process_frame
 	_prova(is_instance_valid(ed) and ed._pannello.find_children("*", "SpinBox", true, false).size() >= 3, "collezione: pannello con l'evoluzione")
+	# R12A (09/12/2026): scheda Aspetto con uno STILE del tabellone: anteprime e comandi come li usa il proprietario
+	ed.progetto.esegui({"comando": "nuovo", "modello": "base", "nome": "Collaudo"})
+	ed.progetto.esegui({"comando": "tabellone", "stile": "matrice"})
+	ed.vista.seleziona("")
+	ed._apri_menu(true)
+	await get_tree().process_frame
+	await get_tree().process_frame
+	var anteprime_ok: bool = ed._anteprime.size() == 2
+	for a in ed._anteprime:
+		anteprime_ok = anteprime_ok and is_instance_valid(a) and not (a as TabelloneStili.Anteprima).stile.is_empty()
+	var n_colori: int = ed._pannello.find_children("*", "ColorPickerButton", true, false).size()
+	# le modifiche come le manda il pannello: colore, grandezza, posizione di un altro pezzo, effetto
+	ed._stile_tab_modifica("colori.punti", Color(0.3, 0.7, 0.5))
+	ed._stile_tab_modifica("pezzi.punti.corpo", 60)
+	ed._stile_pezzo = "record"
+	ed._ricostruisci_pannello = true
+	ed._aggiorna_pannello()
+	await get_tree().process_frame
+	ed._stile_tab_modifica("pezzi.record.y", 70)
+	ed._stile_tab_modifica("effetto", "alone")
+	await get_tree().process_frame
+	var mod_tab := TabelloneStili.modifiche_di(ed.progetto.desc)
+	var st_tab := TabelloneStili.per_tavolo(ed.progetto.desc)
+	_prova(is_instance_valid(ed) and anteprime_ok and n_colori >= 5 and mod_tab.size() == 4
+		and str(st_tab["effetto"]) == "alone" and is_equal_approx(Vector2(st_tab["pezzi"]["record"]["pos"]).y, 70.0),
+		"tabellone: la scheda Aspetto con uno stile mostra le anteprime e applica le modifiche (%d colori, %d modifiche)" % [n_colori, mod_tab.size()])
+	# un colore scelto dalla tavolozza del pannello (apre, sceglie, chiude) finisce nello stile
+	var bottoni_tab: Array = ed._pannello.find_children("*", "ColorPickerButton", true, false)
+	if bottoni_tab.size() > 0 and is_instance_valid(bottoni_tab[0]):
+		var b: ColorPickerButton = bottoni_tab[0]
+		var pop: PopupPanel = b.get_popup()
+		pop.popup_centered()
+		await get_tree().process_frame
+		b.color = Color(0.9, 0.2, 0.6)
+		pop.hide()
+		await get_tree().process_frame
+		await get_tree().process_frame
+	var col_fondo = TabelloneStili.modifiche_di(ed.progetto.desc).get("colori.fondo")
+	_prova(is_instance_valid(ed) and col_fondo is Color and (col_fondo as Color).is_equal_approx(Color(0.9, 0.2, 0.6)),
+		"tabellone: il colore dello sfondo scelto dalla tavolozza del pannello entra nello stile")
+	# «Torna allo stile originale»
+	var tornato := false
+	for b in ed._pannello.find_children("*", "Button", true, false):
+		if is_instance_valid(b) and b.text == "Torna allo stile originale":
+			b.pressed.emit()
+			tornato = true
+			break
+	await get_tree().process_frame
+	await get_tree().process_frame
+	_prova(is_instance_valid(ed) and tornato and TabelloneStili.modifiche_di(ed.progetto.desc).is_empty(),
+		"tabellone: «Torna allo stile originale» toglie le modifiche dal pannello")
+	ed._apri_menu(false)
 	ed.queue_free()

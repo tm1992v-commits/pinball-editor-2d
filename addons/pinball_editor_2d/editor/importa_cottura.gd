@@ -84,6 +84,10 @@ static func importa(desc: Dictionary, cartella: String) -> Dictionary:
 	# 2b) immagini piatte di VPX (flasher: scritte e figurine sopra le luci, dischi, decorazioni). Il gioco 2D di VPX le
 	# disegna dal vivo, quindi NON sono nel fondo cotto: si prendono dal tavolo in formato aperto (cartella pack).
 	var grandi: Array = []               # 01/12: luci grandi (parete, lampi, battaglie, cartelli luminosi…)
+	# R11A: timer e buche comandati dallo script (letti dal CORPO: stato dopo il caricamento, chi li accende e li spegne).
+	# Va letto PRIMA delle luci: una luce scritta nel corpo di un timer (`fback.State = 1`) non resta spenta, segue il timer.
+	var letto_timer := TimerScriptVPX.analizza(desc)
+	TimerScriptVPX.aggancia(desc, letto_timer, false)      # silenzioso: le righe si stampano una volta sola (sotto)
 	var flasher := _flasher(desc, dim, sl, grandi)
 	var mec := MeccanicheScriptVPX.applica(desc)   # porte e decorazioni che girano, dallo script del tavolo
 	# 3) pallina: prima l'immagine che il tavolo usa davvero (VPX: «ball image» o quella che lo script mette), poi la
@@ -231,6 +235,7 @@ static func importa(desc: Dictionary, cartella: String) -> Dictionary:
 				e["luce_cotta"] = true        # immagine della luce accesa: si somma al fondo (come la luce vera)
 				LuciScriptVPX.applica(e, nome, sl, desc)
 			presi[chiave] = int(presi.get(chiave, 0)) + 1
+	TimerScriptVPX.aggancia(desc, letto_timer, false)      # ora ci sono gli inserti: le luci dei timer si agganciano
 	# 01/12: le immagini delle luci grandi di prima si tolgono (reimportazione) e si mettono quelle nuove
 	for v in desc.get("luci_grandi", []):
 		lib.erase(str(v.get("img", "")))
@@ -244,6 +249,13 @@ static func importa(desc: Dictionary, cartella: String) -> Dictionary:
 		fatto["fondo"] = true
 	# 4a) informazioni per l'editor scritte dalla cottura (editor2d.json, file a parte: il gioco 2D di VPX non lo legge)
 	var info := _info_editor(desc, cartella)
+	# R8H (06/12): SEQUENZE DI LUCI del tavolo (i pezzi «lightseq» di VPX): quali luci animano e quando partono
+	# (attesa, tilt, effetti delle regole). Il comportamento delle animazioni è in grafica/sequenze_luci.gd.
+	var sq := SequenzeScriptVPX.analizza(str(desc.get("vpx_pack", "")), desc)
+	if (sq["sequenze"] as Array).is_empty():
+		desc.erase("sequenze_luci")
+	else:
+		desc["sequenze_luci"] = sq["sequenze"]
 	# cottura ci aveva tolto sotto le immagini dei pezzi dello script nascosti all'avvio (vedi _restituisci_sopra)
 	var sopra_rimessi := _restituisci_sopra(desc, cartella, js, pagine, ritaglio)
 	if sopra_rimessi > 0:
@@ -264,9 +276,10 @@ static func importa(desc: Dictionary, cartella: String) -> Dictionary:
 	var b2s := ImportaTabellone.cerca([str(desc.get("vpx_pack", "")), cartella])
 	if b2s != "":
 		var rt := ImportaTabellone.metti(desc, ImportaTabellone.leggi(b2s), b2s.get_file())
-		tab_msg = " Tabellone: %s." % ("schienale «%s»" % b2s.get_file() if rt["ok"] else "schienale illeggibile, resta quello dell'editor")
+		tab_msg = " Tabellone: %s." % ("schienale «%s»" % b2s.get_file() if rt["ok"] else "schienale illeggibile, resta quello che c'è")
 	else:
-		tab_msg = " Tabellone: nessuno schienale (.directb2s) del tavolo, resta quello dell'editor."
+		# R8A: senza schienale resta quello che il tavolo ha già (lo sfondo del pack importato con le forme, se c'è)
+		tab_msg = " Tabellone: nessuno schienale (.directb2s) del tavolo, resta quello che c'è (lo sfondo del pack, se importato)."
 	# 5) pezzi fissi: si vedono nel fondo, qui resta la fisica
 	var fissi := 0
 	if fatto["fondo"]:
@@ -288,17 +301,19 @@ static func importa(desc: Dictionary, cartella: String) -> Dictionary:
 	if fatto["pallina"]:
 		msg += " Pallina: %s." % fatto["pallina_da"]
 	var cl := LuciScriptVPX.conta(desc)
-	msg += " Luci: %d con la loro regola dallo script (%s), %d da rifare nei mattoncini." % [cl["con_regola"], cl["riassunto"], cl["senza"]]
+	msg += " Luci: %d con la loro regola dallo script (%s) e %d governate dalla regola multiball (contatore del blocco, jackpot, super jackpot%s), %d da rifare nei mattoncini." % [cl["con_regola"], cl["riassunto"], int(cl.get("governate", 0)), (": " + str(cl.get("riassunto_governate", ""))) if int(cl.get("governate", 0)) > 0 else "", cl["senza"]]
 	if luci_fondo > 0:
 		msg += " %d luci sempre accese (illuminazione generale) messe nel fondo." % luci_fondo
 	if not grandi.is_empty():
 		msg += " %d luci grandi (parete, lampi, luci delle situazioni) con la loro immagine." % grandi.size()
+	msg += " " + SequenzeScriptVPX.riassunto(desc)
 	if luci_ambiente > 0:
 		msg += " %d luci d'ambiente o lampi non usate (non sono luci del piano)." % luci_ambiente
-	if int(mec["porte"]) + int(mec["girano"]) + int(mec.get("magneti", 0)) > 0:
-		msg += " Dallo script: %d porte che si aprono da sole, %d decorazioni che girano, %d magneti." % [mec["porte"], mec["girano"], mec.get("magneti", 0)]
-	if not (mec.get("magneti_da_fare", []) as Array).is_empty():
-		msg += " DA FARE: " + "; ".join(mec["magneti_da_fare"]) + "."
+	if int(mec["porte"]) + int(mec["girano"]) + int(mec.get("magneti", 0)) + int(mec.get("piatti", 0)) > 0:
+		msg += " Dallo script: %d porte che si aprono da sole, %d decorazioni che girano, %d magneti, %d piatti rotanti." % [
+			mec["porte"], mec["girano"], mec.get("magneti", 0), mec.get("piatti", 0)]
+	if not (mec.get("magneti_da_fare", []) as Array).is_empty() or not (mec.get("piatti_da_fare", []) as Array).is_empty():
+		msg += " DA FARE: " + "; ".join((mec.get("magneti_da_fare", []) as Array) + (mec.get("piatti_da_fare", []) as Array)) + "."
 	msg += tab_msg
 	msg += " " + Pacchetto.breve(rapporto)
 	if str(info.get("messaggio", "")) != "":
@@ -535,6 +550,41 @@ static func _proietta_inv(m: Array, nx: float, ny: float, nz: float) -> Vector3:
 ## pallina da 50). Si toglie 0,1 mm al raggio solo per gli urti: una differenza che non si vede.
 const TOLLERANZA_VPX := 0.1
 
+## R8B (04/12): salva nel tavolo i RITORNI fra buche riconosciuti dallo script di VPX. Formato: desc["ritorni"] =
+## [{"da": id buca d'ingresso, "a": id buca d'uscita, "tempo": s, "angolo": °, "forza": mm/s, "inclinazione": °,
+##   "fonte": "script", "vpx": [nome VPX d'ingresso, nome VPX d'uscita]}]. Solo i ritorni con TUTTE E DUE le buche già
+## importate come pezzi dell'editor (dalla R8B le buche dei ritorni si importano come kicker).
+static func _salva_ritorni(desc: Dictionary) -> void:
+	var da_script: Dictionary = {}
+	if desc.get("vpx_script") is Dictionary:
+		da_script = (desc["vpx_script"] as Dictionary).get("ritorni", {})
+	var out: Array = []
+	if da_script.is_empty():
+		desc["ritorni"] = out
+		return
+	var buca_di_vpx := {}
+	for bu in desc.get("buche", []):
+		if str(bu.get("vpx", "")) != "":
+			buca_di_vpx[str(bu["vpx"]).to_lower()] = bu
+	for chi in da_script:
+		var r: Dictionary = da_script[chi]
+		var entrata: Dictionary = buca_di_vpx.get(str(chi).to_lower(), {})
+		var uscita: Dictionary = buca_di_vpx.get(str(r.get("a", "")).to_lower(), {})
+		if entrata.is_empty() or uscita.is_empty():
+			continue
+		var k: Array = r.get("kick", [0.0, 0.0, 0.0])
+		out.append({
+			"da": str(entrata["id"]), "a": str(uscita["id"]),
+			"tempo": float(r.get("tempo_ms", 0)) / 1000.0,
+			"angolo": float(k[0]) if k.size() > 0 else 0.0,
+			"forza": float(k[1]) * 0.53975 * 100.0 if k.size() > 1 else 0.0,
+			"inclinazione": float(k[2]) if k.size() > 2 else 0.0,
+			"multiball": int(r.get("multiball", 0)),
+			"fonte": "script",
+			"vpx": [str(chi).to_lower(), str(r.get("a", "")).to_lower()],
+		})
+	desc["ritorni"] = out
+
 ## Legge editor2d.json (scritto dalla cottura): misura vera della pallina (anche se la decide lo script) e forme esatte
 ## degli urti di VPX (salvate nel tavolo per i controlli e le ricostruzioni). Senza il file non cambia niente.
 static func _info_editor(desc: Dictionary, cartella: String) -> Dictionary:
@@ -582,8 +632,14 @@ static func _info_editor(desc: Dictionary, cartella: String) -> Dictionary:
 	# 01/12: motore VPX e regole dello script DENTRO il tavolo (vale anche esportato, senza le cartelle del PC)
 	desc["vpx_motore"] = CaricaVPX.impacchetta(j)
 	desc["vpx_script"] = ScriptVPX.analizza(str(desc.get("vpx_pack", "")))
+	# R8B (04/12): i RITORNI fra buche riconosciuti nello script si SALVANO nel tavolo (prima si rileggevano dallo script
+	# a ogni partita). Le due buche del ritorno ora sono pezzi veri del tavolo (ImportaVPX le importa come kicker).
+	_salva_ritorni(desc)
 	# 0.37 (01/12, IMP-001): pezzi dello script → immagini sul piano con le azioni dell'editor (mostra, appare, gira…)
 	var az := AzioniScriptVPX.applica(desc)
+	# R11A: le decorazioni dei pezzi dello script sono nate adesso: si aggancia di nuovo (idempotente) e si stampa UNA volta
+	# cosa lo script comanda davvero (timer accesi/spenti, pezzi che girano solo accesi, luci che li seguono, buche abilitate)
+	var tm := TimerScriptVPX.aggancia(desc, TimerScriptVPX.analizza(desc))
 	var r := float((j.get("pallina", {}) as Dictionary).get("raggio", 25.0)) * MM
 	desc["raggio_pallina"] = maxf(5.0, r - TOLLERANZA_VPX)
 	desc["raggio_pallina_vpx"] = r
@@ -593,6 +649,12 @@ static func _info_editor(desc: Dictionary, cartella: String) -> Dictionary:
 	# v0.35: parametri fisici veri del tavolo (cottura formato 2) e misure dei tiri giocati in VPX (misura2d.json)
 	var fv := MisuraFisicaVPX.applica(desc, cartella, j)
 	var msg := "Pezzi dello script: %d diventati immagini con le azioni dell'editor, %d fermi (elenco nel diario). " % [az["riconosciuti"], (az["fermi"] as Array).size()]
+	if int(tm["timer"]) + int(tm["buche"]) > 0:
+		msg += "Comandati dallo script: %d timer (%d immagini girano solo col timer acceso, %d luci lo seguono) e %d buche abilitate/spente dallo script. " % [
+			int(tm["timer"]), int(tm["gira"]), int(tm["luci"]), int(tm["buche"])]
+	if not (tm["non_agganciate"] as Array).is_empty():
+		msg += "DA FARE (comandi dello script non agganciati, %d): %s. " % [(tm["non_agganciate"] as Array).size(),
+			"; ".join(PackedStringArray((tm["non_agganciate"] as Array).slice(0, 6)))]
 	desc["vpx_azioni_fermi"] = az["fermi"]
 	msg += "Fisica da VPX: pallina %.2f mm di raggio (come in VPX), %d forme di urto lette, %d varchi «giusti giusti» resi passabili come in VPX." % [r, urti.size(), stretti.size()]
 	if int(fv["palette"]) > 0:

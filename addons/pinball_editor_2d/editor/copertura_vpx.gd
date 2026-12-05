@@ -23,7 +23,10 @@ const CAMPI := "res://addons/pinball_editor_2d/dati/campi_vpx.json"
 ## Campi del pack che il convertitore (importa_vpx.gd) usa, per tipo di pezzo. «*» = per tutti i tipi.
 const USATI := {
 	"*": ["surface"],
-	"table": ["left", "right", "top", "bottom"],
+	# R8A (03/12): anche i dati d'autore e lo sfondo del tabellone (importa_vpx.gd: attribuzione, sfondo, colore_sfondo)
+	"table": ["left", "right", "top", "bottom", "table_name", "author", "author_email", "table_version", "release_date",
+		"web_site", "blurb", "description", "rules", "notes_text", "date_saved",
+		"backdrop_image_0", "backdrop_image_1", "backdrop_image_2", "color_backdrop"],
 	"surface": ["collidable", "height_bottom", "height_top", "dragpoints", "slingshot_force"],
 	"rubber": ["collidable", "dragpoints", "thickness", "height"],
 	"flipper": ["visible", "enabled", "center", "flipper_radius_max", "base_radius", "start_angle", "end_angle"],
@@ -32,7 +35,8 @@ const USATI := {
 	"hittarget": ["collidable", "visible", "position", "size", "target_type", "rot_z", "part_group"],
 	"gate": ["collidable", "center", "rotation", "length"],
 	"spinner": ["center", "rotation", "length"],
-	"trigger": ["visible", "enabled", "dragpoints", "center"],
+	# R10C (07/12): il trigger può stare su una superficie (rampa): si leggono la superficie (in «*») e la sua altezza
+	"trigger": ["visible", "enabled", "dragpoints", "center", "hit_height"],
 	"light": ["dragpoints", "radius", "center", "visible", "color"],
 	"ramp": ["collidable", "visible", "dragpoints", "width_bottom", "width_top", "left_wall_height", "right_wall_height",
 		"height_bottom", "height_top", "type"],

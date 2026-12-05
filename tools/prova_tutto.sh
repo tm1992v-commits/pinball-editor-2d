@@ -10,6 +10,11 @@
 #        --seme=N          seme dei numeri casuali (default 21112026, quello di sempre: vedere «SEME» qui sotto)
 #        --aiuto           questo testo
 #        GODOT=/percorso/di/godot   il programma Godot da usare (default: `godot` nel PATH)
+# R8C (05/12): la prova dei SUONI DEI PEZZI di un tavolo importato da VPX si fa in headless con una PARTITA AUTOMATICA
+# (NON con --prova, che fa il collaudo ed esce prima): stampa la riga `SUONI_TAVOLO partiti=… file_caricati=… |
+# <pezzo>/<evento>=n, …` — per esempio:
+#   timeout 120 nice -n 10 "$GODOT" --headless --path . -- --tavolo_file=/tmp/r8c/verifica.tavolo --gioca --esci_dopo=30
+# (i suoni del tavolo stanno in `suoni/` accanto al file del tavolo: se manca quella cartella, `file_mancanti` lo dice)
 # Codici di uscita: 0 tutto giusto · 1 almeno una prova fallita · 2 uso sbagliato (argomenti, Godot o tavolo mancanti)
 # Il riassunto è l'unica cosa che questo script stampa: tutto il resto va nei file di log dentro una cartella
 # temporanea, che si cancella se è andato tutto bene e si tiene (con il percorso stampato) se qualcosa è fallito.
@@ -52,6 +57,8 @@
 #    risultato (stesso seme = stessi numeri, utile per confrontare due versioni del codice); senza --seme si usano i semi
 #    di sempre: 21112026 per caccia_incastri, 2311 per tools/prova_posto_kicker (che NON è in questo giro: è lungo e
 #    studia i posti di un kicker, non lo stato del motore).
+#    REGOLA (R8B, 04/12): la caccia non decide l'uscita, ma i suoi numeri vanno SEMPRE confrontati con il tavolo PRIMA
+#    (`CACCIA_FERMA` e interventi): ogni aumento è una regressione da spiegare, non un numero «normale».
 #    ATTENZIONE (misurato il 03/12): il seme rende ripetibile SOLO la caccia, che gira in headless a fotogrammi fissi
 #    (--fixed-fps 60: due corse con --seme=21112026 danno 300/7/19 e le stesse 10 ferme; con --seme=7 danno 300/2/27).
 #    prova_rampa e prova_fionde accettano --seme=N (qui ricevono lo stesso seme del giro) ma girano in TEMPO REALE con
@@ -62,6 +69,24 @@
 #    LICENZE 2s, MATTONCINI 24s, MOTORE 29s, PACCHETTO 2s, RILASCIO 62s, 4 prove di collisione 10s ciascuna, prova_rampa
 #    65s, prova_fionde 98s, prova_azione_solido 5s, prova_lancio_touch 21s, caccia 45s: in tutto ~10 minuti.
 #    Il timeout per singolo comando è 900 s (una prova che si pianta non blocca tutto, risulta fallita).
+# 8) SUONI DEI PEZZI (R8C, 05/12): la partita automatica cronometrata su un tavolo importato da VPX (che conta i suoni
+#    partiti per pezzo/evento) NON è una di queste prove: si lancia a parte con
+#      $GODOT --headless --path . -- --tavolo_file=FILE.tavolo --motore=vpx --esci_dopo=25
+#    e stampa le righe `FINE_PROVA …` e `SUONI_TAVOLO partiti=N file_caricati=N file_mancanti=N nostri_predefiniti=N
+#    pezzi=N | pezzo/evento=n, …`. Senza `--esci_dopo` la riga non c'è; con `--prova=N` il collaudo esce prima di
+#    stamparla (usa `--esci_dopo` e basta, oppure `--gioca --esci_dopo=N`).
+# 9) CARTELLA DEI DATI DI PROVA (R8C2, 04/12): le suite scrivono i loro file di lavoro in `user://` (nomi FISSI:
+#    user://prova_cottura_2d, user://prova_rilascio, user://prova_diario_misura, …) e `user://` è la stessa per tutte le
+#    copie del progetto e per tutte le esecuzioni insieme. Due prove in corso nello stesso momento (o i resti di una prova
+#    interrotta) si cancellavano i file a vicenda e i test fallivano anche col codice a posto. Per questo OGNI esecuzione
+#    sposta la cartella dei dati di Godot dentro la sua cartella temporanea (`XDG_DATA_HOME`, su Linux la radice di
+#    `user://`): una prova non vede più i file di un'altra e alla fine sparisce tutto con la cartella temporanea.
+#    (Godot legge XDG_DATA_HOME solo su Linux/*BSD: su macOS e Windows la variabile è ignorata e `user://` resta quella
+#    di sempre — lì due prove insieme si danno ancora fastidio.)
+# 10) MODELLI DI ESPORTAZIONE (R8D, 05/12): spostando `user://` si sposta anche la cartella dei modelli di Godot
+#    (`~/.local/share/godot/export_templates`, 1,3 GB: NON si copiano e NON si toccano), e la suite RILASCIO non li
+#    trovava più. Qui la cartella vera si rende visibile con un COLLEGAMENTO SIMBOLICO dentro la cartella temporanea:
+#    alla fine `rm -rf` toglie il collegamento e i modelli veri restano dove sono (rm non entra nei collegamenti).
 set -u
 
 cd "$(dirname "$0")/.." || exit 2
@@ -107,6 +132,19 @@ if [ -z "${DISPLAY:-}" ] && [ -z "${WAYLAND_DISPLAY:-}" ]; then
 fi
 
 TMP="$(mktemp -d "${TMPDIR:-/tmp}/prova_tutto.XXXXXX")" || exit 2
+# R8C2 (04/12): i file di prova (user://, nomi fissi) stanno in QUESTA cartella temporanea, non in quella comune dei dati
+# di Godot: due prove insieme (o i resti di una prova interrotta) non si cancellano più i file a vicenda. Vedi il punto 9
+# del manuale in testa: su macOS/Windows Godot ignora XDG_DATA_HOME e la cartella resta quella di sempre.
+XDG_DATA_HOME_ORIGINALE="${XDG_DATA_HOME:-$HOME/.local/share}"
+export XDG_DATA_HOME="$TMP/dati"
+# R8D (05/12): i modelli di esportazione di Godot stanno nella cartella dei dati VERA (1,3 GB): non si copiano, si
+# rende visibile quella vera con un collegamento simbolico (vedi il punto 10 del manuale in testa). Se non c'è, niente
+# collegamento (la suite RILASCIO dirà che mancano, com'è giusto). La pulizia toglie solo il collegamento.
+MODELLI_VERI="${XDG_DATA_HOME_ORIGINALE}/godot/export_templates"
+mkdir -p "$TMP/dati/godot"
+if [ -d "$MODELLI_VERI" ]; then
+	ln -s "$MODELLI_VERI" "$TMP/dati/godot/export_templates"
+fi
 _pulizia() {
 	if [ "$FALLITI" -eq 0 ]; then rm -rf "$TMP"; else echo "Log completi delle prove: $TMP"; fi
 }

@@ -168,15 +168,60 @@ Copyright (C) 2000-2026 Visual Pinball development team and contributors
 Licenza GNU GPL v3 o successiva
 https://github.com/vpinball/vpinball"""
 
+## R8A (03/12): pagina di attribuzione del tavolo originale (importato da Visual Pinball X): la frase
+## «Tavolo originale: <nome> di <autori> (v<versione>)» più i recapiti che l'autore ha scritto, se ci sono.
+## "" se il tavolo non ha dati d'autore (tavoli disegnati nell'editor: i crediti restano quelli di sempre).
+func _pagina_attribuzione() -> String:
+	if vista == null:
+		return ""
+	var a = vista.desc.get("attribuzione", {})
+	if not a is Dictionary:
+		return ""
+	var s := str(a.get("riga", "")).strip_edges()
+	if s == "":
+		return ""
+	var sotto := PackedStringArray()
+	if str(a.get("data", "")).strip_edges() != "":
+		sotto.append("Uscito il " + str(a["data"]).strip_edges())
+	if str(a.get("email", "")).strip_edges() != "":
+		sotto.append("e-mail: " + str(a["email"]).strip_edges())
+	if str(a.get("sito", "")).strip_edges() != "":
+		sotto.append("sito: " + str(a["sito"]).strip_edges())
+	if str(a.get("file", "")).strip_edges() != "":
+		sotto.append("File originale: " + str(a["file"]).strip_edges())
+	return s + ("\n\n" + "\n".join(sotto) if not sotto.is_empty() else "") + "\n\nTavolo importato e adattato con Pinball Editor 2D."
+
+## R8G (06/12): pagine con i TESTI LUNGHI scritti dall'autore del tavolo (descrizione e regole: desc["attribuzione"]
+## «descrizione» e «regole»), accanto alla pagina di attribuzione nei CREDITI. Sono testi suoi, quindi stanno dentro
+## l'attribuzione (fonte «tavolo»), e si leggono sul telefono con lo scorrimento e il carattere del menu (nessun font del
+## tavolo). Nessuna voce del menu si toglie o si sposta: sono pagine in più dei crediti. [] se il tavolo non li ha.
+func _pagine_testi_autore() -> Array:
+	var out: Array = []
+	if vista == null:
+		return out
+	var a = vista.desc.get("attribuzione", {})
+	if not a is Dictionary:
+		return out
+	for x in [["descrizione", "DESCRIZIONE DEL TAVOLO (scritta dall'autore)"],
+			["regole", "REGOLE DEL TAVOLO (scritte dall'autore)"]]:
+		var testo := str(a.get(x[0], "")).strip_edges()
+		if testo != "":
+			out.append("%s\n\n%s" % [x[1], testo])
+	return out
+
 func _pagine_crediti() -> Array:
+	# R8A: la pagina d'attribuzione (se il tavolo è importato) va PRIMA delle altre: chi apre i crediti la vede subito
+	# R8G: subito dopo, i testi dell'autore (descrizione e regole del tavolo originale)
+	var attr: Array = [_pagina_attribuzione()] if _pagina_attribuzione() != "" else []
+	attr.append_array(_pagine_testi_autore())
 	if _scelto("crediti"):
-		return [str(_m["crediti"])] + _crediti_rilascio() + [CREDITI_VPX] + crediti_godot()
+		return attr + [str(_m["crediti"])] + _crediti_rilascio() + [CREDITI_VPX] + crediti_godot()
 	var proprio := _testi_del_tavolo()
 	if proprio.has("crediti"):
-		return proprio["crediti"] + [CREDITI_VPX] + crediti_godot()
+		return attr + proprio["crediti"] + [CREDITI_VPX] + crediti_godot()
 	var gi: Dictionary = vista.desc.get("gioco_info", {}) if vista != null and vista.desc.get("gioco_info") is Dictionary else {}
 	var autore := str(gi.get("autore", ""))
-	return ["%s%s\n\nRealizzato con Pinball Editor 2D.\nCreated by Carmelo Vadalà – Open Source Community Project.\n\nCaratteri: Noto Sans Display e Noto Serif Display (The Noto Project Authors) – SIL Open Font License 1.1." % [titolo, ("\nUn pinball di " + autore) if autore != "" else ""],
+	return attr + ["%s%s\n\nRealizzato con Pinball Editor 2D.\nCreated by Carmelo Vadalà – Open Source Community Project.\n\nCaratteri: Noto Sans Display e Noto Serif Display (The Noto Project Authors) – SIL Open Font License 1.1." % [titolo, ("\nUn pinball di " + autore) if autore != "" else ""],
 	"""SUONI – Freesound.org, licenza CC0 (pubblico dominio). Grazie agli autori!
 
 schafferdavid – palette, bumper, fionde, lancio, bersagli

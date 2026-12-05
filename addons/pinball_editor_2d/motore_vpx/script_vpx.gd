@@ -313,7 +313,7 @@ static func motivo_non_agganciata(e: Dictionary) -> String:
 ## Timer009 600 ms → Timer010 300 ms → K10 crea e calcia 180°, 5).
 ## Si segue la catena dei timer accesi sommando i loro intervalli (letti dai pezzi: `intervalli` nome→ms).
 ## Restituisce {nome che distrugge (minuscolo): {"a": nome che crea, "kick": [angolo, forza, inclinazione],
-## "tempo_ms": somma degli intervalli, "timer": [nomi], "da": Sub del colpo}}
+## "tempo_ms": somma degli intervalli, "timer": [nomi], "multiball": palline in più chieste dal corpo, "da": Sub del colpo}}
 static func ritorni(testo: String, intervalli: Dictionary = {}) -> Dictionary:
 	var re_sub := RegEx.create_from_string("(?i)^\\s*(?:private\\s+|public\\s+)?sub\\s+(\\w+)")
 	var subs := {}
@@ -341,6 +341,8 @@ static func ritorni(testo: String, intervalli: Dictionary = {}) -> Dictionary:
 		var visitati := {nome_sub: true}
 		var crea := ""
 		var attesa := 0
+		var mult := 0
+		var re_mb := RegEx.create_from_string("(?i)\\baddmultiball\\s*\\(?\\s*(\\d+)")
 		var timers: Array = []
 		while not coda.is_empty() and crea == "":
 			var e: Array = coda.pop_front()
@@ -348,6 +350,10 @@ static func ritorni(testo: String, intervalli: Dictionary = {}) -> Dictionary:
 			if mc != null:
 				crea = mc.get_string(1).to_lower()
 				attesa = int(e[1])
+				# R11A: nel CORPO che fa riapparire la pallina lo script può chiedere anche altre palline (multiball)
+				var mm := re_mb.search(str(e[0]))
+				if mm != null:
+					mult = int(mm.get_string(1))
 				break
 			for mt in re_timer.search_all(str(e[0])):
 				var tn := mt.get_string(1).to_lower()
@@ -358,7 +364,7 @@ static func ritorni(testo: String, intervalli: Dictionary = {}) -> Dictionary:
 					coda.append([subs[t], int(e[1]) + int(intervalli.get(tn, 0))])
 		if crea != "":
 			out[chi] = {"a": crea, "kick": tutti_calci.get(crea, [0.0, 0.0, 0.0]), "tempo_ms": attesa,
-				"timer": timers, "da": nome_sub}
+				"timer": timers, "multiball": mult, "da": nome_sub}
 	return out
 
 ## 29/11: calci delle buche scritti nello script («NOME.Kick angolo, forza[, inclinazione]»): per ogni nome il calcio più

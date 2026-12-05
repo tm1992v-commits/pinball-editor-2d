@@ -217,7 +217,8 @@ func _descrivi_catena() -> void:
 ## lì: in VPX la pallina non prosegue sul filo, sparisce e rinasce dall'altra parte. Si leggono dal tavolo e, se il tavolo
 ## è vecchio, dallo script del pack (stessa regola del motore: ScriptVPX.ritorni).
 func _carica_ritorni() -> void:
-	# servi: nome VPX che distrugge → buca d'uscita; posizioni delle buche dai dati della cottura (p = centro, raggio)
+	# R8B: prima le posizioni delle buche. Col motore VPX servono i kicker veri della cottura (p = centro, raggio);
+	# col motore dell'editor (o per i ritorni disegnati a mano) servono i pezzi «buche» del tavolo.
 	var js := CaricaVPX.spacchetta(_desc.get("vpx_motore")) if _desc.get("vpx_motore") is Dictionary else {}
 	if js.is_empty():
 		var f := TavoloVPX.file_fisica(_desc)
@@ -233,42 +234,68 @@ func _carica_ritorni() -> void:
 			continue
 		_buche[str(u.get("parte", "")).to_lower()] = {"pos": Vector2(float(p3[0]), float(p3[1])) * MM,
 			"raggio": float(p3[2]) * MM if p3.size() > 2 else 10.0}
+	for bu in _desc.get("buche", []):
+		_buche[str(bu.get("id", "")).to_lower()] = {"pos": Vector2(bu["pos"]),
+			"raggio": float(bu.get("raggio", 18.0))}
 	var elenco: Array = _desc.get("ritorni", [])
-	var da_script: Dictionary = {}
 	if elenco.is_empty():
+		# tavoli vecchi: i ritorni non sono salvati nel tavolo, si riconoscono dallo script del pack (come il motore)
 		var pack := str(_desc.get("vpx_pack", ""))
 		if pack != "" and FileAccess.file_exists(pack.path_join("script.vbs")):
-			da_script = ScriptVPX.analizza(pack).get("ritorni", {})
-		for chi in da_script:
-			var r: Dictionary = da_script[chi]
-			var k: Array = r.get("kick", [0.0, 0.0, 0.0])
-			elenco.append({"da": str(chi).to_lower(), "a": str(r.get("a", "")).to_lower(),
-				"tempo": float(r.get("tempo_ms", 0)) / 1000.0, "angolo": float(k[0]) if k.size() > 0 else 0.0,
-				"forza": (float(k[1]) * 53.975) if k.size() > 1 else 0.0, "inclinazione": float(k[2]) if k.size() > 2 else 0.0})
+			var da_script: Dictionary = ScriptVPX.analizza(pack).get("ritorni", {})
+			for chi in da_script:
+				var r: Dictionary = da_script[chi]
+				var k: Array = r.get("kick", [0.0, 0.0, 0.0])
+				elenco.append({"da": str(chi).to_lower(), "a": str(r.get("a", "")).to_lower(),
+					"tempo": float(r.get("tempo_ms", 0)) / 1000.0, "angolo": float(k[0]) if k.size() > 0 else 0.0,
+					"forza": (float(k[1]) * 53.975) if k.size() > 1 else 0.0, "inclinazione": float(k[2]) if k.size() > 2 else 0.0})
+	var pronti: Array = []
 	if not _vpx:
-		# motore dell'editor: il ritorno si può fare solo se le DUE buche esistono come pezzi del tavolo (lì la pallina
-		# è una sola); in Ombra K9 e K10 non sono pezzi, quindi il motore dell'editor non ha niente da teletrasportare
+		# motore dell'editor: il ritorno si fa solo se le DUE buche esistono come pezzi del tavolo. I ritorni salvati
+		# all'importazione hanno già da/a = id dell'editor (e «vpx» con i nomi VPX); quelli vecchi hanno da/a = nomi VPX.
 		var per_vpx := {}
 		for bu in _desc.get("buche", []):
 			if str(bu.get("vpx", "")) != "":
 				per_vpx[str(bu["vpx"]).to_lower()] = str(bu.get("id", ""))
-		var tenuti: Array = []
 		for r in elenco:
-			var da_vpx := str(r.get("da", "")).to_lower()
-			var a_vpx := str(r.get("a", "")).to_lower()
-			if per_vpx.has(da_vpx) and per_vpx.has(a_vpx):
-				tenuti.append(r)
-		if tenuti.size() != elenco.size():
-			print("    (motore dell'editor: %d ritorni su %d non hanno le due buche come pezzi del tavolo)" % [elenco.size() - tenuti.size(), elenco.size()])
-		elenco = tenuti
-	for r in elenco:
+			if not r is Dictionary:
+				continue
+			var da_id := str(r.get("da", "")).to_lower()
+			var a_id := str(r.get("a", "")).to_lower()
+			# ritorni vecchi (da script): da/a sono nomi VPX, da tradurre negli id delle buche dell'editor
+			if not _buche.has(da_id) and per_vpx.has(da_id):
+				da_id = str(per_vpx[da_id]).to_lower()
+			if not _buche.has(a_id) and per_vpx.has(a_id):
+				a_id = str(per_vpx[a_id]).to_lower()
+			if _buche.has(da_id) and _buche.has(a_id):
+				var q: Dictionary = r.duplicate(true)
+				q["da"] = da_id
+				q["a"] = a_id
+				pronti.append(q)
+		if pronti.size() != elenco.size():
+			print("    (motore dell'editor: %d ritorni su %d non hanno le due buche come pezzi del tavolo)" % [elenco.size() - pronti.size(), elenco.size()])
+	else:
+		# motore VPX: i kicker si cercano per NOME VPX (quelli salvati hanno il nome nel campo «vpx»)
+		for r in elenco:
+			if not r is Dictionary:
+				continue
+			var vpx: Array = r.get("vpx", [])
+			var q: Dictionary = r.duplicate(true)
+			if vpx.size() >= 2:
+				q["da"] = str(vpx[0]).to_lower()
+				q["a"] = str(vpx[1]).to_lower()
+			else:
+				q["da"] = str(r.get("da", "")).to_lower()
+				q["a"] = str(r.get("a", "")).to_lower()
+			pronti.append(q)
+	for r in pronti:
 		_ritorni[str(r.get("da", "")).to_lower()] = r
 	if _ritorni.is_empty():
 		print("    ritorni fra buche: nessuno")
 	else:
 		for id in _ritorni:
 			var r: Dictionary = _ritorni[id]
-			print("    RITORNO fra buche (script): «%s» distrugge la pallina → «%s» la ricrea dopo %.2f s, calcio %.0f° a %.0f mm/s" % [
+			print("    RITORNO fra buche: «%s» distrugge la pallina → «%s» la ricrea dopo %.2f s, calcio %.0f° a %.0f mm/s" % [
 				id, str(r.get("a", "")), float(r.get("tempo", 0.0)), float(r.get("angolo", 0.0)), float(r.get("forza", 0.0))])
 
 ## La buca di ritorno in cui si trova la pallina (id) oppure "".

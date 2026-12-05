@@ -22,6 +22,35 @@ var _prova := -1.0
 var _t := 0.0
 var conteggio := {}
 var partite := 0
+## R8C: cartella dei suoni del tavolo importato (accanto al file del tavolo) e conteggio dei suoni partiti, uno per
+## pezzo ed evento (serve alle prove della partita automatica: «SUONI_TAVOLO … | bumper1/bumper=12, …»).
+var cartella_suoni := ""
+var suoni_tavolo := {}
+## R8C: quante richieste di suono del tavolo sono andate a buon fine, quanti file non si sono trovati, quante volte la
+## richiesta è stata rimandata (già troppe copie dello stesso suono) e quante volte è partito il nostro suono predefinito.
+var suoni_file_caricati := 0
+var suoni_file_mancanti := 0
+var suoni_file_saltati := 0
+var suoni_predefiniti := 0
+## R8E (05/12): MUSICHE DEL TAVOLO importate da VPX (desc["musiche"]): quale brano è partito per ultimo, quante volte e
+## quante volte il file non si è trovato (serve alle prove della partita automatica: «MUSICA_TAVOLO …»).
+var musica_tavolo := {}
+var musica_tavolo_partiti := 0
+var musica_tavolo_mancanti := 0
+var musica_tavolo_conta := {}
+## R8H (06/12): SEQUENZE DI LUCI del tavolo (i pezzi «lightseq» di VPX): motore in grafica/sequenze_luci.gd. Lo possiede
+## il gioco (così gira anche senza finestra, per le prove) e la regia delle luci ne legge lo stato.
+var sequenze_luci: SequenzeLuci = null
+## R10E (07/12/2026): gli EFFETTI DI LUCE DELLE REGOLE: a ogni momento di gioco riconosciuto (colpo su un pezzo, banco
+## completato, jackpot, multiball, pallina extra, salva-pallina, bonus, tiro abilità) partono le sequenze che lo script
+## del tavolo fa partire lì (motore/effetti_luci.gd). Senza sequenze nel tavolo non c'è niente da fare.
+var effetti_luci: EffettiLuci = null
+## R10E: quanto costa un fotogramma alle sequenze di luci (µs misurati con `Time.get_ticks_usec`), per il rapporto.
+var _seq_ore_us := 0
+var _seq_fotogrammi := 0
+var _seq_massimo_us := 0
+var _seq_ore_att_us := 0
+var _seq_fotogrammi_att := 0
 
 ## 0.37 (02/12, PERF-006): su telefoni e Raspberry il gioco si compone su un foglio di 720 punti di larghezza (la misura
 ## base del progetto) e lo schermo lo ingrandisce: le immagini del tavolo restano le stesse, cambia solo quanti punti
@@ -55,6 +84,9 @@ func _ready() -> void:
 		# Pinball Editor 2D: tavolo da un file salvato dall'editor (GIOCA, prove, esportazione)
 		desc = FileTavolo.leggi(tavolo_file)
 		PittorePezzi.compatta_immagini(desc)      # 0.37 (MEM-001): immagini in binario, non in testo (−40 MB circa)
+		# R8C (05/12): i suoni del tavolo importato stanno in «suoni/» accanto al file del tavolo (mai dentro il .tavolo)
+		cartella_suoni = tavolo_file.get_base_dir().path_join(SuoniPezzi.CARTELLA)
+		_verifica_audio_tavolo()
 		_mem("tavolo letto")
 		if desc.is_empty():
 			push_error("FILE TAVOLO NON LEGGIBILE: " + tavolo_file)
@@ -90,6 +122,18 @@ func _ready() -> void:
 	tavolo.evento.connect(_suono_tavolo)
 	tavolo.evento.connect(func(tipo, id, _p): conteggio[tipo + ":" + id] = int(conteggio.get(tipo + ":" + id, 0)) + 1)
 	var headless := DisplayServer.get_name() == "headless"
+	# R8H: sequenze di luci del tavolo (lightseq di VPX): il motore c'è solo se il tavolo ne ha
+	if desc.get("sequenze_luci") is Array and not (desc["sequenze_luci"] as Array).is_empty():
+		sequenze_luci = SequenzeLuci.new()
+		var n_seq := sequenze_luci.prepara(desc["sequenze_luci"])
+		print("SEQUENZE_LUCI sequenze=%d luci=%d" % [n_seq, sequenze_luci.luci_totali()])
+		# R10E: gli effetti agganciati agli eventi delle regole (partono dai segnali del tavolo e delle regole)
+		effetti_luci = EffettiLuci.new()
+		effetti_luci.name = "effetti_luci"
+		add_child(effetti_luci)
+		var n_ev := effetti_luci.prepara(desc, sequenze_luci)
+		effetti_luci.collega(tavolo, regole)
+		print("LUCI_SEQ effetti=%d eventi=%d" % [effetti_luci.chiamate_agganciate, n_ev])
 	if Parametri.argomenti.has("prova"):
 		_prova = float(Parametri.arg("prova"))
 		tavolo.autoplay = true
@@ -101,6 +145,8 @@ func _ready() -> void:
 		vista = Vista2D.new()
 		add_child(vista)
 		vista.prepara(desc, tavolo, regole)
+		if vista.regia != null:
+			vista.regia.sequenze_luci = sequenze_luci      # R8H: la regia accende le luci che le sequenze comandano
 		_mem("grafica pronta")
 		if not Parametri.senza("hud"):
 			hud = Hud.new()
@@ -118,8 +164,31 @@ func _ready() -> void:
 		Engine.max_fps = int(Parametri.valore("grafica", "fps_massimi", 60))
 		if bool(Parametri.valore("sistema", "schermo_intero", false)) and not Parametri.argomenti.has("finestra"):
 			DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_FULLSCREEN)
-	# musica: brano principale in gioco, versione d'attesa fuori partita, più veloce nel multiball
-	if not headless:
+	# musica: brano principale in gioco, versione d'attesa fuori partita, più veloce nel multiball.
+	# R8E (05/12): se il tavolo porta le SUE musiche (importate dallo script di VPX, desc["musiche"]) allora durante la
+	# partita suona il brano «partita» (in ciclo; se sono più di uno, a caso) e a fine partita/attesa il brano «fine»:
+	# sostituiscono la nostra musica SOLO per questo tavolo. Il volume del menu resta quello del canale «Musica» (bus).
+	var ha_musiche_tavolo := not MusichePezzi.brani(desc).is_empty()
+	if ha_musiche_tavolo:
+		if not _cambia_musica_tavolo("fine", "attract"):
+			pass
+		regole.stato_cambiato.connect(func(st):
+			if st == RegoleBase.GIOCO:
+				if not _cambia_musica_tavolo("partita", "multiball" if regole.multiball else "main"):
+					pass
+			elif st == RegoleBase.GAME_OVER or st == RegoleBase.ATTESA:
+				if not _cambia_musica_tavolo("fine", "attract"):
+					pass)
+		# R10I: le musiche delle BATTAGLIE (momento «modalita» dello script): brano della battaglia all'avvio, ritorno al
+		# brano della partita alla vittoria e a fine pallina. Se il tavolo non ne ha, non si aggancia niente.
+		if not (MusichePezzi.modalita(desc).get("scelte", []) as Array).is_empty():
+			regole.effetto.connect(_su_effetto_musiche_tavolo)
+			print(MusichePezzi.riassunto_battaglie(desc))
+			for r in MusichePezzi.dichiarazioni_battaglie(desc):
+				print(r)
+		for r in (MusichePezzi.modalita(desc).get("non_agganciate", []) as Array):
+			print(r)
+	elif not headless:
 		Audio.musica(_musica("attract"))
 		regole.stato_cambiato.connect(func(st):
 			if st == RegoleBase.GIOCO:
@@ -139,7 +208,15 @@ func _ready() -> void:
 		# partita vera senza giocatore automatico (prove della telecamera del lancio)
 		regole.salva_record = false
 		regole.nuova_partita()
-	if Parametri.argomenti.has("gioca"):
+	# R8H: con --attesa il gioco RESTA in attesa (nessuna partita): serve alle prove delle sequenze di luci del modo attesa
+	var resta_in_attesa := Parametri.argomenti.has("attesa")
+	if Parametri.argomenti.has("gioca") and not resta_in_attesa:
+		tavolo.autoplay = true
+		regole.salva_record = false
+		regole.nuova_partita()
+	# R8C (05/12): con --esci_dopo e basta (partita automatica cronometrata per contare gli eventi e i suoni del tavolo)
+	# la partita deve partire da sola: prima, senza --gioca, il gioco restava in attesa e non stampava nessun conteggio.
+	elif Parametri.arg("esci_dopo") != "" and not Parametri.argomenti.has("prova") and not resta_in_attesa:
 		tavolo.autoplay = true
 		regole.salva_record = false
 		regole.nuova_partita()
@@ -172,6 +249,27 @@ func _ready() -> void:
 				zone[k] = int(zone.get(k, 0)) + 1
 			print("INCASTRI ", zone)
 			print("EVENTI ", ", ".join(ch.map(func(k): return "%s=%d" % [k, conta_eventi[k]])))
+			# R8C: quanti suoni del TAVOLO sono partiti per evento (i suoni dei pezzi agganciati dallo script di VPX)
+			var sk: Array = suoni_tavolo.keys()
+			sk.sort_custom(func(x, y): return suoni_tavolo[x] > suoni_tavolo[y])
+			var totale := 0
+			for k in sk:
+				totale += int(suoni_tavolo[k])
+			print("SUONI_TAVOLO partiti=%d file_caricati=%d file_mancanti=%d rimandati=%d nostri_predefiniti=%d pezzi=%d | %s" % [totale,
+				int(suoni_file_caricati), int(suoni_file_mancanti), int(suoni_file_saltati), int(suoni_predefiniti), suoni_tavolo.size(),
+				", ".join(sk.map(func(k): return "%s=%d" % [k, suoni_tavolo[k]]))])
+			# R8E: quale musica del tavolo è partita e per quale momento (accanto a SUONI_TAVOLO)
+			var mk: Array = musica_tavolo_conta.keys()
+			mk.sort_custom(func(x, y): return musica_tavolo_conta[x] > musica_tavolo_conta[y])
+			print("MUSICA_TAVOLO partiti=%d file_mancanti=%d brani=%d | %s" % [int(musica_tavolo_partiti), int(musica_tavolo_mancanti),
+				MusichePezzi.brani(desc).size(), ", ".join(mk.map(func(k): return "%s=%d" % [k, musica_tavolo_conta[k]]))])
+			_report_sequenze()      # R8H: «LUCI_SEQ momento=… nome=… passi=…»
+			# R9: i punti letti dallo script del tavolo contro quelli dati davvero (uguali/diversi)
+			if Parametri.argomenti.has("punti_tavolo"):
+				if regole.has_method("riassunto_punti_tavolo"):
+					print(regole.riassunto_punti_tavolo())
+				else:
+					print("PUNTI_TAVOLO uguali=0 diversi=0 (questo tavolo non applica punti del tavolo)")
 			get_tree().quit())
 	if Parametri.argomenti.has("luce") and vista and vista.regia:
 		# prova delle luci (sviluppo): --luce=NOME fa partire quell'effetto ogni 3 secondi
@@ -193,6 +291,16 @@ func _ready() -> void:
 		add_child(t_mem)
 	if Parametri.argomenti.has("debug") or (Parametri.debug_attivo() and not Parametri.argomenti.has("foto")):
 		_pannello_debug()
+	# R10E (prova con --effetto_luci=EVENTO, es. `pezzo:target13|bersaglio`): fa partire SUBITO quell'effetto di luce
+	# delle regole, così la foto in finestra lo prende a metà animazione.
+	if Parametri.arg("effetto_luci") != "" and effetti_luci != null:
+		var t_ef := Timer.new()
+		t_ef.wait_time = 1.0
+		t_ef.timeout.connect(func():
+			var ev := Parametri.arg("effetto_luci")
+			print("LUCI_SEQ effetto prova evento=%s partite=%d" % [ev, effetti_luci.evento(ev)]))
+		add_child(t_ef)
+		t_ef.start()
 	if Parametri.argomenti.has("foto"):
 		_foto.call_deferred()
 	if Parametri.argomenti.has("bench"):
@@ -355,10 +463,49 @@ func _bench(durata: float) -> void:
 
 func _foto() -> void:
 	await get_tree().create_timer(float(Parametri.arg("dopo")) if Parametri.arg("dopo") != "" else 1.5).timeout
+	# R10E: cosa stanno facendo le sequenze di luci ADESSO (così la foto dice da sé cosa si vede)
+	if sequenze_luci != null:
+		print("LUCI_SEQ foto sequenze_in_corso=%d" % sequenze_luci.in_corso())
+		for v in sequenze_luci.rapporto_effetti():
+			print(sequenze_luci.riga_effetto(v))
 	await RenderingServer.frame_post_draw
 	get_viewport().get_texture().get_image().save_png(Parametri.arg("foto"))
 	print("FOTO ", Parametri.arg("foto"))
 	get_tree().quit()
+
+## R8H: le sequenze di luci del tavolo girano qui (attesa in ciclo, tilt, effetti), sempre, anche senza finestra:
+## le luci che comandano le accende la regia (grafica/regia_luci_2d.gd).
+func _process(delta: float) -> void:
+	if sequenze_luci == null:
+		return
+	var fuori := regole.stato == RegoleBase.ATTESA or regole.stato == RegoleBase.GAME_OVER
+	var t0 := Time.get_ticks_usec()
+	sequenze_luci.passo(delta * 1000.0, fuori, tavolo.tilt)
+	var costo := Time.get_ticks_usec() - t0
+	_seq_ore_us += costo
+	_seq_fotogrammi += 1
+	_seq_massimo_us = maxi(_seq_massimo_us, costo)
+	if sequenze_luci.in_corso() > 0:
+		_seq_ore_att_us += costo
+		_seq_fotogrammi_att += 1
+
+## R8H: righe di prova delle sequenze di luci (momento, nome, passi fatti).
+func _report_sequenze() -> void:
+	if sequenze_luci == null:
+		return
+	for v in sequenze_luci.rapporto():
+		print(sequenze_luci.riga_rapporto(v))
+	# R10E: gli effetti delle regole andati in scena, e quelli agganciati che non sono mai partiti (dichiarati)
+	for v in sequenze_luci.rapporto_effetti():
+		print(sequenze_luci.riga_effetto(v))
+	if effetti_luci != null:
+		for v in effetti_luci.righe(true):
+			print("LUCI_SEQ effetto mai partito evento=%s agganciate=%d" % [str(v["evento"]), int(v["agganciate"])])
+	# R10E: costo misurato delle sequenze (quello che pesa sul fotogramma: nessun disegno nuovo, solo stati delle luci)
+	if _seq_fotogrammi > 0:
+		print("LUCI_SEQ costo fotogrammi=%d media_us=%.1f massimo_us=%d | con_sequenza=%d media_att_us=%.1f in_corso=%d" % [
+			_seq_fotogrammi, float(_seq_ore_us) / float(_seq_fotogrammi), _seq_massimo_us, _seq_fotogrammi_att,
+			float(_seq_ore_att_us) / float(maxi(1, _seq_fotogrammi_att)), sequenze_luci.in_corso()])
 
 ## v0.12: musica del tavolo scelta nell'editor (desc["musica"] = {"main"|"multiball"|"attract": file} nella cartella
 ## desc["cartella_musica"]); senza scelta resta quella di prima.
@@ -380,6 +527,48 @@ func _musica_missione() -> String:
 		return ""
 	var f := str(mm.missioni[mm.corrente].get("musica", ""))
 	return _brano(f) if f != "" else ""
+
+## R8E (05/12): MUSICA DEL TAVOLO IMPORTATO. Sceglie un brano del momento richiesto (a caso fra quelli disponibili),
+## lo fa partire in ciclo sulla canale «Musica» col guadagno del tavolo e stampa «MUSICA_TAVOLO …» (prove automatiche).
+## Se il momento non ha brani (o il file non c'è) torna la nostra musica predefinita `predefinito` (main/attract/…).
+func _cambia_musica_tavolo(momento: String, predefinito: String) -> bool:
+	return _suona_musica_tavolo(MusichePezzi.scegli(desc, momento, str(musica_tavolo.get("file", ""))), momento, predefinito)
+
+## R10I (07/12/2026): fa partire UN brano del tavolo già scelto (es. quello della battaglia che comincia), in ciclo, col
+## suo guadagno, e stampa «MUSICA_TAVOLO …». Se il brano non c'è (o il file manca) si torna alla nostra musica `predefinito`.
+func _suona_musica_tavolo(b: Dictionary, momento: String, predefinito: String) -> bool:
+	var percorso := cartella_suoni.path_join(str(b.get("file", ""))) if not b.is_empty() else ""
+	# R8F: `Audio.esiste` guarda sia il disco sia il pacchetto esportato (dove il file è una risorsa importata)
+	if b.is_empty() or not Audio.esiste(percorso):
+		if not b.is_empty():
+			musica_tavolo_mancanti = int(musica_tavolo_mancanti) + 1
+		if DisplayServer.get_name() != "headless":
+			Audio.musica(_musica(predefinito))
+		return false
+	var guadagno := clampf(float(b.get("gain", 1.0)), 0.0001, 4.0)
+	Audio.musica("file:" + percorso, 1.2, linear_to_db(guadagno))
+	musica_tavolo = b
+	musica_tavolo_partiti = int(musica_tavolo_partiti) + 1
+	var chiave := momento + "/" + str(b.get("file", ""))
+	musica_tavolo_conta[chiave] = int(musica_tavolo_conta.get(chiave, 0)) + 1
+	print("MUSICA_TAVOLO momento=%s file=%s gain=%.2f da=%s volume=%.2f in_corso=%s" % [momento, str(b.get("file", "")),
+		guadagno, str(b.get("da", "")), MusichePezzi.volume(desc), Audio.in_corso()])
+	return true
+
+## R10I: LA MUSICA DELLE BATTAGLIE. A `battaglia_inizio` parte il brano della battaglia in corso (l'insieme che lo script
+## sceglie per quel numero: se sono più di uno, a caso, come fa lui); a `battaglia_vinta`/`battaglia_fine` si torna al brano
+## «partita». Nessun brano nuovo: sono quelli già copiati accanto al tavolo.
+func _su_effetto_musiche_tavolo(nome: String, _pos: Vector2) -> void:
+	if nome == "battaglia_inizio":
+		var m = regole.get("modalita") if regole != null else null
+		var n := int(m.get("attiva")) if m != null else 0
+		if n > 0:
+			var b := MusichePezzi.scegli_battaglia(desc, n, str(musica_tavolo.get("file", "")))
+			if not b.is_empty():
+				_suona_musica_tavolo(b, "modalita", "main")
+		return
+	if nome == "battaglia_vinta" or nome == "battaglia_fine":
+		_cambia_musica_tavolo("partita", "multiball" if regole.multiball else "main")
 
 func _suono(nome: String, _pos: Vector2) -> void:
 	# v0.11: suono scelto nell'editor per questo tavolo ("" = nessuno)
@@ -405,7 +594,42 @@ func _suono(nome: String, _pos: Vector2) -> void:
 		"corsia": Audio.suona("corsia_spazio")
 		"spinner": Audio.suona("spinner")
 
+## R8F (05/12/2026): I FILE DEI SUONI E DELLE MUSICHE DEL TAVOLO CI SONO DAVVERO? Una riga sola all'avvio (solo per i
+## tavoli che hanno suoni o musiche del tavolo): se un file manca si sa subito, invece di scoprirlo pezzo per pezzo
+## giocando. Conta i file DISTINTI elencati in desc["suoni_pezzi"] e desc["musiche"] e li cerca come li cerca il gioco:
+## `<cartella del tavolo>/suoni/<file>`, sul disco (gioco accanto al tavolo) o dentro il pacchetto esportato (risorsa).
+func _verifica_audio_tavolo() -> void:
+	var usati := SuoniPezzi.file_usati(desc)
+	for f in MusichePezzi.file_usati(desc):
+		usati[f] = int(usati.get(f, 0)) + 1
+	if usati.is_empty():
+		return
+	var mancanti: Array = []
+	for rel in usati:
+		if not Audio.esiste(cartella_suoni.path_join(str(rel))):
+			mancanti.append(str(rel))
+	print("AUDIO_TAVOLO cartella=%s file=%d presenti=%d mancanti=%d | %s" % [cartella_suoni, usati.size(),
+		usati.size() - mancanti.size(), mancanti.size(), ", ".join(mancanti) if not mancanti.is_empty() else "nessuno"])
+
 func _suono_tavolo(tipo: String, _id: String, _pos: Vector2) -> void:
+	# R8C (05/12): SUONO DEL TAVOLO ORIGINALE agganciato a questo pezzo e a questo evento (importato dallo script di VPX,
+	# vedi motore/suoni_pezzi.gd). Sostituisce il nostro suono predefinito SOLO per quel pezzo/evento: gli altri pezzi
+	# restano come prima. L'id dei tratti-fionda dei muri è «<muro>#<n>»: il suono è del muro.
+	var id := _id.get_slice("#", 0)
+	var su := SuoniPezzi.scegli(desc, id, tipo)
+	if not su.is_empty():
+		var percorso: String = str(su["file"])
+		if cartella_suoni != "":
+			percorso = cartella_suoni.path_join(percorso)
+		if not Audio.esiste(percorso):
+			suoni_file_mancanti = int(suoni_file_mancanti) + 1        # file non copiato/leggibile: si sente il nostro
+		elif Audio.suona_file(percorso, float(su.get("gain", 1.0))):
+			suoni_tavolo[id + "/" + tipo] = int(suoni_tavolo.get(id + "/" + tipo, 0)) + 1
+			suoni_file_caricati = int(suoni_file_caricati) + 1
+			return
+		else:
+			suoni_file_saltati = int(suoni_file_saltati) + 1           # copie/ritmo: rimandato (non è un errore)
+	suoni_predefiniti = int(suoni_predefiniti) + 1
 	var scelto = RegiaDati.suono(desc, tipo)
 	if scelto != null:
 		if scelto != "":

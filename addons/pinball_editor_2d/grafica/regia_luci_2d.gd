@@ -68,6 +68,10 @@ var _gi_effetto: Array = []           # [inizio, tipo, durata]
 # 01/12: lampi letti dallo script («Pezzo_Hit» → FlashForMs): pezzo colpito -> luci che lampeggiano per un po'
 var _lampi_di := {}                   # id del pezzo -> [[nome luce, durata s, passo s, stato finale]]
 var _lampi_attivi := {}               # nome luce -> [inizio, durata, passo, finale]
+## R8H (06/12): SEQUENZE DI LUCI del tavolo (i pezzi «lightseq» di VPX, grafica/sequenze_luci.gd). Le mette il gioco
+## (motore/main.gd) e le fa avanzare lui; qui si legge solo lo stato acceso/spento che vogliono in questo istante.
+var sequenze_luci: SequenzeLuci = null
+var _vsq_prec := 0
 
 func prepara(v: Vista2D, script_luci: Script) -> void:
 	vista = v
@@ -290,6 +294,12 @@ func _contributo(e: Dictionary, l: Dictionary) -> float:
 # ================================================================ stato di base
 func _base(l: Dictionary, luci: Dictionary) -> float:
 	var nome: String = l["nome"]
+	# R8H: una SEQUENZA DI LUCI (lightseq di VPX) sta accendendo/spegnendo questa luce in questo istante: vince sulle
+	# regole, come in VPX dove la sequenza blocca la luce (light.cpp: m_lockedByLS). La luce col motore di VPX passa
+	# dalla sua dissolvenza (VPX fa lo stesso: setInPlayState).
+	var sq := _seq_stato(nome)
+	if sq >= 0:
+		return _vpx(nome, sq, true) if _id_vpx.has(nome) else float(sq)
 	if _tilt:
 		return 0.0
 	var attesa := _attesa
@@ -341,12 +351,12 @@ func _base(l: Dictionary, luci: Dictionary) -> float:
 ## Accensione (0..1) di una luce col motore di VPX. st = stato deciso dalle regole (0 spenta, 1 accesa, 2 lampeggia;
 ## -1 = fuori partita). Una luce «lampeggia» letta dallo script lampeggia col SUO schema e passo di VPX (BlinkPattern,
 ## BlinkInterval): le regole alternano 1/0 col loro orologio, qui invece lo fa VPX.
-func _vpx(nome: String, st: int) -> float:
+func _vpx(nome: String, st: int, forzato := false) -> float:
 	var v: Array = _id_vpx[nome]
 	var stato := 0.0
 	if st < 0:
 		stato = 0.0
-	elif v[3] == "lampeggia" or st == 2:
+	elif not forzato and (v[3] == "lampeggia" or st == 2):
 		stato = 2.0
 	elif st == 1:
 		stato = 1.0
@@ -355,6 +365,12 @@ func _vpx(nome: String, st: int) -> float:
 		luci_vpx.imposta_stato(int(v[0]), stato)
 		_vtutte[int(v[0])] = luci_vpx.intensita(int(v[0]))   # cambiata adesso: si rilegge subito (come prima)
 	return clampf(_vtutte[int(v[0])] / float(v[1]), 0.0, 1.0)
+
+## R8H: stato voluto adesso da una sequenza di luci (1 accesa, 0 spenta, -1 = nessuna sequenza la tocca).
+func _seq_stato(nome: String) -> int:
+	if sequenze_luci == null:
+		return -1
+	return sequenze_luci.stato(nome)
 
 ## Prova (sviluppo, --traccia_luci_vpx): 4 volte al secondo quante luci VPX sono accese, in dissolvenza, lampeggianti.
 func _traccia_vpx() -> void:
@@ -473,7 +489,11 @@ func _aggiorna() -> void:
 				break
 	var ctx := [_tilt, _attesa, intensita, scuro]
 	var contesto_uguale := calma and _calma_prec and ctx == _ctx_prec
-	var tutte_uguali := contesto_uguale and luci_regole == _luci_prec and _vtutte == _vtutte_prec
+	# R8H: le sequenze di luci cambiano lo stato di alcune luci fuori dalle regole; `versione` cresce a ogni cambio
+	var vsq := sequenze_luci.versione if sequenze_luci != null else 0
+	var seq_cambiata := vsq != _vsq_prec
+	_vsq_prec = vsq
+	var tutte_uguali := contesto_uguale and not seq_cambiata and luci_regole == _luci_prec and _vtutte == _vtutte_prec
 	_calma_prec = calma
 	_ctx_prec = ctx
 	_luci_prec = luci_regole
@@ -482,13 +502,15 @@ func _aggiorna() -> void:
 		_una_lampada(l, scuro)
 	if not tutte_uguali:
 		for l in _lampade_piano:
-			# contesto uguale: si rifà solo la luce la cui decisione o accensione VPX è cambiata
+			# contesto uguale: si rifà solo la luce la cui decisione, accensione VPX o sequenza è cambiata
 			var st = luci_regole.get(l["nome"], 0)
 			var vv: float = _vtutte[l["_vid"]]
-			if contesto_uguale and st == l["_ps"] and vv == l["_pv"]:
+			var sq := _seq_stato(l["nome"])
+			if contesto_uguale and st == l["_ps"] and vv == l["_pv"] and sq == int(l.get("_psq", -1)):
 				continue
 			l["_ps"] = st
 			l["_pv"] = vv
+			l["_psq"] = sq
 			_una_lampada(l, scuro)
 	if _verifica:
 		# prova: ricalcolo di TUTTE le luci del piano da zero; se salto qualcosa che cambiava, l'accensione sarà diversa

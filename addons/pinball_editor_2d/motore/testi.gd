@@ -14,6 +14,8 @@ const EN := {
 	"PALLINA EXTRA ACCESA": "EXTRA BALL LIT", "SALVA PALLINA": "BALL SAVED", "BONUS %s": "BONUS %s", "GAME OVER": "GAME OVER",
 	"NUOVO RECORD!": "NEW HIGH SCORE!", "premi START": "press START", "TILT": "TILT", "ATTENZIONE": "DANGER",
 	"PALLINA IN PIÙ!": "BONUS BALL!", "grazie per aver guardato il video": "thanks for watching the video",
+	# R10H: le battaglie del tavolo (la riga del tabellone e l'obiettivo)
+	"BATTAGLIE": "BATTLES", "spegni le luci obiettivo (%d)": "turn off the goal lights (%d)",
 	"VIDEO NON COMPLETATO": "VIDEO NOT COMPLETED", "nessuna pallina in più": "no bonus ball",
 	"RECORD  %s": "HIGH SCORE  %s", "PALLINA %d / %d      BONUS x%d": "BALL %d / %d      BONUS x%d",
 	# missioni

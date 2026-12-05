@@ -31,7 +31,7 @@ var barili_fila := 0
 var ultimo_barile := -99.0
 var ignora_buche := 0.0
 var dal_lancio := 99.0
-var altezza := 0.0                     # metri grafici (0 = sul piano)
+var altezza := 0.0                     # mm sopra il piano del tavolo (0 = sul piano; sul binario è l'altezza della rampa)
 var nascosta := false                  # sotto il tavolo (passaggi segreti, cassa): non si disegna, non collide
 var quota_vpx := -1.0                 # quota del CENTRO della pallina nel motore VPX (unità VPX; -1 = non c'è: motore dell'editor)
 var raggio_vpx := 25.0                # raggio della pallina nel motore VPX (unità VPX)

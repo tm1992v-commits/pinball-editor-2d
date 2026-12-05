@@ -78,6 +78,20 @@ static func risorse(p: ProgettoEditor) -> Array:
 			"libera": bool(LICENZE.get(lic, LICENZE["sconosciuta"])["libera"])})
 	return out
 
+## Nome e autore del TAVOLO ORIGINALE (attribuzione dell'importazione; se manca, i dati del gioco).
+## R8G (06/12): i TESTI scritti dall'autore del tavolo (descrizione e regole, desc["attribuzione"] «descrizione» e
+## «regole») non sono file e non si dichiarano a parte: restano dentro l'attribuzione, che è la stessa che finisce nei
+## crediti del gioco (fonte «tavolo»). Per questo asset_usati() non ha nessuna riga per loro: c'è una prova che lo dice.
+static func _nome_tavolo(desc: Dictionary, i: Dictionary) -> String:
+	var attr: Dictionary = desc.get("attribuzione", {}) if desc.get("attribuzione") is Dictionary else {}
+	var n := str(attr.get("nome", "")).strip_edges()
+	return n if n != "" else str(i["nome"])
+
+static func _autore_tavolo(desc: Dictionary, i: Dictionary) -> String:
+	var attr: Dictionary = desc.get("attribuzione", {}) if desc.get("attribuzione") is Dictionary else {}
+	var a := str(attr.get("autori", "")).strip_edges()
+	return a if a != "" else (str(i["autore"]) if str(i["autore"]) != "" else "autore non indicato")
+
 ## Controllo prima di un rilascio libero: {ok, problemi: [testi], avvisi: [testi]}.
 static func verifica(p: ProgettoEditor) -> Dictionary:
 	var problemi: Array = []
@@ -91,7 +105,12 @@ static func verifica(p: ProgettoEditor) -> Dictionary:
 		problemi.append("La VERSIONE deve essere del tipo 1.0.0 (ora: «%s»)" % i["versione"])
 	for r in risorse(p):
 		if not r["libera"]:
-			problemi.append("«%s» (%s): licenza %s — non si può ridistribuire con le stesse libertà. Dichiarala in 📜 Licenze o toglila." % [r["nome"], ", ".join(r["dove"]), LICENZE.get(r["licenza"], {"nome": r["licenza"]})["nome"]])
+			if r["fonte"] == "tavolo":
+				# R8F: un SUONO DEL TAVOLO ORIGINALE (importato da VPX) è di terzi: si usa in locale, non si ridistribuisce.
+				# Il messaggio lo dice chiaro, file per file, invece del generico «licenza sconosciuta».
+				problemi.append("«%s»: suono del tavolo originale (%s, %s): uso locale, non si può ridistribuire — toglilo o sostituiscilo con un suono tuo." % [r["nome"], _nome_tavolo(p.desc, i), _autore_tavolo(p.desc, i)])
+			else:
+				problemi.append("«%s» (%s): licenza %s — non si può ridistribuire con le stesse libertà. Dichiarala in 📜 Licenze o toglila." % [r["nome"], ", ".join(r["dove"]), LICENZE.get(r["licenza"], {"nome": r["licenza"]})["nome"]])
 		elif r["licenza"] in ["CC-BY-4.0", "CC-BY-SA-4.0"] and r["autore"] == "":
 			problemi.append("«%s»: manca l'AUTORE (la licenza %s chiede di citarlo)" % [r["nome"], r["licenza"]])
 		if r["fonte"] == "ai":

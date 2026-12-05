@@ -19,6 +19,9 @@ const CARTELLA_MODELLI := "res://addons/pinball_editor_2d/tavoli/modelli/"
 var ultima_traccia: Dictionary = {}
 const LISTE := ["muri", "palette", "fionde", "bumper", "bersagli", "buche", "spinner", "sensori", "elastici",
 	"kickback", "campi", "inserti", "porte", "rampe", "captive", "passaggi", "nastri", "decorazioni", "cancelli", "piani", "lame", "territori", "torrette"]
+## R9E5 (06/12): le tre regole del tavolo che lo script di VPX scrive con le sue routine (desc["regole_vpx"]), col nome
+## che si legge nell'editor. La chiave è quella salvata nel tavolo (vedi editor/regole_script_vpx.gd).
+const NOMI_REGOLE_VPX := {"ball_save": "salva-pallina", "skill_shot": "tiro abilità", "extra_ball": "pallina extra"}
 
 var desc: Dictionary = {}
 ## per l'ultima luce (forma, misura, colore, bordo…) vale per le luci NUOVE finché l'editor resta aperto, anche
@@ -112,6 +115,8 @@ func esegui(c: Dictionary, chi := "utente") -> Dictionary:
 			r = _modifica(c, func(lista: Array, i: int): lista.remove_at(i))
 		"imposta":
 			r = _imposta(c)
+		"ritorno":
+			r = _ritorno_cmd(c)
 		"sposta":
 			r = _sposta(c)
 		"sposta_punto":
@@ -174,6 +179,12 @@ func esegui(c: Dictionary, chi := "utente") -> Dictionary:
 				r = {"ok": true, "messaggio": ("Nessuna differenza dall'ultimo salvataggio" if dif.is_empty() else "%d differenze dall'ultimo salvataggio" % dif.size()), "differenze": dif}
 		"musica":
 			r = _musica_cmd(c)
+		"musica_tavolo":
+			# R8E (05/12): le musiche del tavolo importato da VPX (in ciclo nello script): elenco e «togli»
+			r = _musica_tavolo_cmd(c)
+		"sequenza_luci":
+			# R8H (06/12): le sequenze di luci del tavolo importato da VPX (i pezzi «lightseq»): elenco e «togli»
+			r = _sequenza_luci_cmd(c)
 		"cambio_corsie":
 			# v0.12: {"gruppo", "punti"?, "bonus_x"?} aggiunge o cambia; {"gruppo", "togli": true} toglie
 			var g := str(c.get("gruppo", ""))
@@ -189,6 +200,18 @@ func esegui(c: Dictionary, chi := "utente") -> Dictionary:
 					desc["cambio_corsie"].append({"gruppo": g, "premio": {"punti": int(c.get("punti", 25000)), "bonus_x": int(c.get("bonus_x", 1))}})
 				_fatto()
 				r = {"ok": true, "messaggio": ("Cambio corsia tolto: " + g) if bool(c.get("togli", false)) else "Cambio corsia sulle %d corsie del gruppo «%s»" % [lane.size(), g]}
+		"suono_pezzo":
+			# R8C (05/12): i suoni che il tavolo originale fa partire ai suoi pezzi (importati dallo script di VPX)
+			r = _suono_pezzo_cmd(c)
+		"punti_pezzo":
+			# R9 (06/12): i punti che il tavolo originale dà agli eventi dei suoi pezzi (letti dallo script di VPX)
+			r = _punti_pezzo_cmd(c)
+		"bonus_tavolo":
+			# R9B (06/12): il bonus di fine pallina e il moltiplicatore letti dallo script di VPX: elenco e «togli»
+			r = _bonus_tavolo_cmd(c)
+		"regole_vpx":
+			# R9E5 (06/12): salva-pallina, tiro abilità e pallina extra letti dallo script di VPX: elenco e «togli»
+			r = _regole_vpx_cmd(c)
 		"suono_evento", "luce_evento":
 			# v0.11 regia: {"evento", "suono"} oppure {"evento", "effetto", "colore"}; "togli": true = come prima
 			var ev := str(c.get("evento", ""))
@@ -252,7 +275,10 @@ func riassunto() -> String:
 		var n: int = desc.get(k, []).size() if desc.get(k, []) is Array else 0
 		if n > 0:
 			parti.append("%s %d" % [SchedeEditor.scheda(k).get("nome", k), n])
-	return "Tavolo «%s» %s mm: %s" % [str(desc.get("titolo", "")), _vec_testo(desc.get("dimensioni", Vector2.ZERO)), ", ".join(parti)]
+	# R8A (03/12): il riassunto (scheda Diario, rapporto dell'AI) dice anche di chi è il tavolo originale
+	var attr := str((desc.get("attribuzione", {}) as Dictionary).get("riga", "")) if desc.get("attribuzione") is Dictionary else ""
+	return "Tavolo «%s» %s mm: %s%s" % [str(desc.get("titolo", "")), _vec_testo(desc.get("dimensioni", Vector2.ZERO)), ", ".join(parti),
+		("\n" + attr) if attr != "" else ""]
 
 ## Elenco dei pezzi [{id, tipo, pos}] (tipo "" = tutti).
 func elenco(tipo := "") -> Array:
@@ -582,9 +608,26 @@ func _importa_flipper(c: Dictionary) -> Dictionary:
 	cambiato.emit()
 	return {"ok": true, "messaggio": "Importato «%s»: forma, pezzi, rampe e livelli. Le regole e le immagini di quel gioco restano lì: qui le missioni si rifanno a mattoncini. Salva con nome per tenerlo." % nome}
 
+## R9D (06/12): le LUCI del tavolo appena importato (inserti con il nome VPX), così il lettore delle regole può dare un id
+## nostro alle luci dei banchi di bersagli (`RegoleScriptVPX.analizza(…, luci)`).
+static func _luci_per_regole(desc: Dictionary) -> Array:
+	var out: Array = []
+	# R10H (07/12): le luci GRANDI del tavolo (gli inserti `lg_…`) nascono con la COTTURA e stanno in `luci_grandi`, non
+	# in `inserti`. Prima si guardavano solo gli `inserti`: dopo la cottura la modalità non trovava gli id delle sue luci
+	# (nel pilota restavano senza id `light64`, `light58` e `light66`). Le due liste sono le stesse che usa il gioco per
+	# lo stato delle luci (vedi tavoli/base/regole_tavolo.gd).
+	for chiave in ["inserti", "luci_grandi"]:
+		for e in (desc.get(chiave, []) as Array):
+			if e is Dictionary and str(e.get("vpx", "")) != "" and str(e.get("id", "")) != "":
+				out.append({"id": str(e["id"]), "vpx": str(e["vpx"])})
+	return out
+
 ## v0.33 (26/11): tavolo di Visual Pinball X (cartella pack o file .vpz) → tavolo dell'editor (editor/importa_vpx.gd).
+## R8A (03/12): l'importazione porta anche i DATI D'AUTORE del tavolo (sezione «attribuzione»: diario, proprietà del
+## tavolo, crediti del gioco) e l'IMMAGINE DI SFONDO del tabellone (backdrop_image_0/1/2 del pack, sotto le scritte).
 func _importa_vpx(c: Dictionary) -> Dictionary:
-	var letto := ImportaVPX.leggi(str(c.get("file", "")))
+	var origine := str(c.get("file", ""))
+	var letto := ImportaVPX.leggi(origine)
 	if not letto.get("ok", false):
 		return letto
 	var nuovo := LayoutBase.descrizione("classica")
@@ -593,11 +636,112 @@ func _importa_vpx(c: Dictionary) -> Dictionary:
 		return {"ok": false, "messaggio": "Il tavolo VPX non ha due palette: non lo converto"}
 	nuovo["regole"] = FileTavolo.REGOLE_BASE
 	nuovo["importato_da"] = "VPX: " + str(letto["nome"])
-	nuovo["vpx_pack"] = str(c.get("file", ""))
+	nuovo["vpx_pack"] = origine
 	# v0.35 (28/11): rapporto di copertura (valori propri del tavolo che l'editor non usa ancora: mai persi in silenzio)
 	var cop := CoperturaVPX.rapporto(letto, rap.get("nomi", {}))
 	nuovo["vpx_copertura"] = cop
 	nuovo["rampe_catena_una"] = true             # v0.34: rampa fatta di più pezzi = un giro conta una rampa   # v0.34: dove rileggere le immagini piatte (flasher) con la grafica cotta
+	# R8A (03/12): DATI D'AUTORE del tavolo. Si salvano nel tavolo dell'editor (desc["attribuzione"]) e si vedono nel
+	# diario dell'importazione, nelle proprietà del tavolo (sola lettura) e nei crediti del gioco. Campi vuoti = non ci sono.
+	var attr := ImportaVPX.attribuzione(letto["tavola"], origine)
+	if not attr.is_empty():
+		nuovo["attribuzione"] = attr
+	# R8C (05/12, R3 terza parte): SUONI DEI PEZZI. Lo script del tavolo fa partire dei suoni agli eventi dei pezzi
+	# («PlaySound "fouet"» dentro la Sub di un bersaglio): si riconoscono leggendo il testo e diventano dati del tavolo
+	# (desc["suoni_pezzi"]). Quello che il nostro motore non può agganciare resta scritto (suoni_non_agganciabili).
+	var suoni := SuoniScriptVPX.analizza(origine, SuoniScriptVPX.pezzi_del_tavolo(nuovo),
+		float(letto["tavola"].get("table_sound_volume", 1.0)) if letto["tavola"] is Dictionary else 1.0)
+	if suoni["suoni"] is Dictionary and not (suoni["suoni"] as Dictionary).is_empty():
+		nuovo["suoni_pezzi"] = suoni["suoni"]
+	if suoni["non_agganciabili"] is Array and not (suoni["non_agganciabili"] as Array).is_empty():
+		nuovo["suoni_non_agganciabili"] = suoni["non_agganciabili"]
+	# R9 (06/12): PUNTI AGLI EVENTI DEI PEZZI. Lo script del tavolo dà i punti dei pezzi con una sua routine di punteggio
+	# (`AddScore`, `AddScore2`, il nome che vuole: si riconosce dal corpo). Si leggono valore fisso o variabile (valore
+	# iniziale certo), If/Select (condizionato) e il nome del moltiplicatore del piano: desc["punti_pezzi"] (vedi
+	# editor/regole_script_vpx.gd). Un tavolo con le regole nella ROM non inventa niente: riga onesta nel diario.
+	var regole_script := RegoleScriptVPX.analizza(origine, SuoniScriptVPX.pezzi_del_tavolo(nuovo), _luci_per_regole(nuovo))
+	if regole_script["punti"] is Dictionary and not (regole_script["punti"] as Dictionary).is_empty():
+		nuovo["punti_pezzi"] = regole_script["punti"]
+	# R9B (06/12): BONUS DI FINE PALLINA e moltiplicatore. La Sub di fine pallina somma voci `contatore * valore` (i
+	# contatori li alzano gli eventi dei pezzi) e moltiplica il totale: desc["bonus_tavolo"] (vedi
+	# editor/regole_script_vpx.gd). Il gioco usa quelle voci al posto delle nostre; il moltiplicatore parte dal valore
+	# iniziale letto (le chiamate che lo alzano si salvano, non si agganciano).
+	if regole_script.get("bonus") is Dictionary and not (regole_script["bonus"] as Dictionary).is_empty():
+		nuovo["bonus_tavolo"] = regole_script["bonus"]
+	# R9D (06/12): BANCHI DI BERSAGLI → MATTONCINI. La Sub che chiede tutte le luci del banco accese e dentro il blocco dà
+	# il premio diventa un dato del tavolo (desc["banchi_tavolo"]) e una MISSIONE dell'editor (modo «tutti» sui pezzi del
+	# banco, premio in punti, contatori del bonus, ripetibile), con le luci del banco come luci della missione.
+	var banchi: Array = regole_script.get("banchi", []) if regole_script.get("banchi") is Array else []
+	if not banchi.is_empty():
+		nuovo["banchi_tavolo"] = banchi
+		var mis := RegoleScriptVPX.missioni_dai_banchi(banchi, nuovo)
+		if not mis.is_empty():
+			if not nuovo.get("missioni") is Array:
+				nuovo["missioni"] = []
+			(nuovo["missioni"] as Array).append_array(mis)
+		RegoleScriptVPX.applica_luci_banchi(banchi, nuovo)
+	# R9E5 (06/12): SALVA-PALLINA, TIRO ABILITÀ e PALLINA EXTRA del tavolo. Le legge lo stesso lettore dal CORPO dello
+	# script (editor/regole_script_vpx.gd): desc["regole_vpx"] (la riga di diario passa da RegoleScriptVPX.riassunto);
+	# il gioco le usa al posto delle nostre, e qui si possono togliere una per una (comando «regole_vpx»).
+	if regole_script.get("regole_vpx") is Dictionary and not (regole_script["regole_vpx"] as Dictionary).is_empty():
+		nuovo["regole_vpx"] = regole_script["regole_vpx"]
+	# R10G (07/12): MODALITA DEL TAVOLO (le «battaglie») lette dallo stesso lettore: la macchina a stati «pronta/attiva/vinta»,
+	# contatore e soglia di ogni battaglia, luci obiettivo e di stato, pezzi che le fanno avanzare, avvio da un pezzo con il
+	# suo ritardo, wizard e salva-pallina dell'avvio. Dati in desc["modalita_tavolo"] (vedi editor/regole_script_vpx.gd);
+	# quello che non si aggancia è dichiarato (`non_agganciate`), mai perso in silenzio.
+	if regole_script.get(RegoleScriptVPX.CHIAVE_MODALITA) is Dictionary \
+			and not (regole_script[RegoleScriptVPX.CHIAVE_MODALITA] as Dictionary).is_empty():
+		nuovo[RegoleScriptVPX.CHIAVE_MODALITA] = regole_script[RegoleScriptVPX.CHIAVE_MODALITA]
+	nuovo["regole_importate"] = regole_script["riassunto"]
+	var nota_regole := RegoleScriptVPX.riassunto(nuovo)
+	if nota_regole != "":
+		nota_regole = " " + nota_regole + "."
+	# R8E (05/12, R3 quarta parte): MUSICHE DEL TAVOLO. È musica un suono fatto partire in ciclo (`PlaySound <nome>, -1`,
+	# anche tramite una routine d'aiuto definita nello script, es. `PlaySong`) oppure con `PlayMusic`. Il brano si
+	# classifica per momento (partita/fine/modalita/sconosciuto): i dati stanno in desc["musiche"] (motore/musiche_pezzi.gd).
+	var tav_js: Dictionary = letto["tavola"] if letto["tavola"] is Dictionary else {}
+	var mod_stato: Dictionary = (regole_script.get(RegoleScriptVPX.CHIAVE_MODALITA, {}) as Dictionary).get("stato", {}) \
+		if regole_script.get(RegoleScriptVPX.CHIAVE_MODALITA) is Dictionary else {}
+	var musiche := SuoniScriptVPX.analizza_musiche(origine, float(tav_js.get("table_music_volume", 1.0)),
+		float(tav_js.get("table_sound_volume", 1.0)), str(mod_stato.get("attiva", "")))
+	var nota_musiche := ""
+	if musiche["brani"] is Array and not (musiche["brani"] as Array).is_empty():
+		nuovo["musiche"] = {"brani": musiche["brani"], "volume": musiche["volume"]}
+		# R10I: la musica delle battaglie, legata ai numeri delle battaglie (motore/musiche_pezzi.gd)
+		var mus_mod: Dictionary = musiche.get("modalita", {}) if musiche.get("modalita") is Dictionary else {}
+		if not (mus_mod.get("scelte", []) as Array).is_empty() or not (mus_mod.get("non_agganciate", []) as Array).is_empty():
+			nuovo["musiche"]["modalita"] = mus_mod
+		nota_musiche = " " + MusichePezzi.riassunto(nuovo) + "."
+		var motivi_m: Array = musiche.get("motivi", [])
+		if not motivi_m.is_empty():
+			nota_musiche += " Musiche non lette: %s." % "; ".join(motivi_m.slice(0, 6))
+		# R10I: cosa si è agganciato della musica delle battaglie e cosa no (le righe «MODALITA musica non agganciata»)
+		var riga_mus_mod := MusichePezzi.riassunto_battaglie(nuovo)
+		if riga_mus_mod != "":
+			nota_musiche += " " + riga_mus_mod
+		for r in (mus_mod.get("non_agganciate", []) as Array):
+			nota_musiche += " " + str(r) + "."
+	# R8A: SFONDO DEL TABELLONE. Il pack porta le immagini di sfondo del tavolo (backdrop_image_0, poi _1 e _2 come
+	# riserva): si importano nel progetto (R8D: max 1024 px sul lato lungo, perché l'obiettivo finale è il Raspberry) e
+	# vanno sotto le scritte del tabellone col velo scuro che tiene leggibili i numeri. Se l'immagine non c'è (tavolo
+	# pilota: «<None>») e il tavolo ha un colore suo
+	# (color_backdrop, diverso dal nero) si tinge la sfumatura del tabellone, che è la forma di sempre.
+	var sfondo := ImportaVPX.sfondo(origine, letto["tavola"])
+	var nota_sfondo := ""
+	if bool(sfondo.get("ok", false)):
+		var tb_ok := ImportaTabellone.metti(nuovo, sfondo["img"], "VPX: " + str(sfondo["file"]), "tabellone_vpx", 0.55,
+			ImportaTabellone.LATO_VPX)
+		if bool(tb_ok.get("ok", false)):
+			nota_sfondo = "%s, messo sotto le scritte del tabellone con un velo scuro al 55%% (leggi i numeri)." % str(sfondo.get("messaggio", ""))
+		else:
+			nota_sfondo = "Sfondo del tabellone NON importato: " + str(tb_ok.get("messaggio", ""))
+	else:
+		var col_sf = ImportaVPX.colore_sfondo(letto["tavola"])
+		if col_sf is Color:
+			nuovo["tabellone"] = {"colore_fondo": col_sf}
+			nota_sfondo = "Il tavolo non ha un'immagine di sfondo: il tabellone prende il suo colore (color_backdrop #%s)." % (col_sf as Color).to_html(false)
+		else:
+			nota_sfondo = "Tabellone: nessuna immagine di sfondo e nessun colore nel tavolo: resta il tabellone di sempre (%s)." % str(sfondo.get("messaggio", ""))
 	_ricorda()
 	CurveEditor.prepara_tavolo(nuovo)
 	desc = nuovo
@@ -617,10 +761,43 @@ func _importa_vpx(c: Dictionary) -> Dictionary:
 	var s: Array = []
 	for k in rap["saltati"]:
 		s.append("%d %s" % [rap["saltati"][k], k])
-	return {"ok": true, "messaggio": "Convertito «%s» da VPX: %s. Non presi: %s. %s Salva con nome per tenerlo." % [nome, ", ".join(p),
-		"; ".join(s) if not s.is_empty() else "niente", CoperturaVPX.riassunto(cop)],
-		"presi": rap["presi"], "saltati": rap["saltati"], "copertura": cop}
-
+	# R8C: nel diario dell'importazione si dice cosa è successo ai suoni (agganciati / non agganciabili), mai in silenzio
+	var nota_suoni := SuoniPezzi.riassunto(nuovo)
+	var nota_suoni_no := SuoniPezzi.riassunto_non_agganciabili(nuovo)
+	if nota_suoni != "":
+		nota_suoni = " " + nota_suoni + "."
+	if nota_suoni_no != "":
+		nota_suoni_no = " " + nota_suoni_no + "."
+	# R8G (06/12): i testi dell'autore (descrizione, regole, note, blurb) sono nel tavolo puliti: se erano RTF o con tag
+	# HTML si dice nel diario, e si dice anche dei riquadri di testo di VPX (quelli con il testo vuoto li riempie lo script).
+	var nota_testi := ""
+	var ripuliti := ImportaVPX.testi_ripuliti(letto["tavola"], attr)
+	if not ripuliti.is_empty():
+		nota_testi += " Testo ripulito dai comandi RTF/HTML: %s." % ", ".join(ripuliti)
+	if int(rap.get("riquadri_script", 0)) > 0:
+		var n_rs := int(rap["riquadri_script"])
+		nota_testi += " %s." % ("1 riquadro di testo riempito dallo script: non importato" if n_rs == 1
+			else "%d riquadri di testo riempiti dallo script: non importati" % n_rs)
+	if int(rap.get("riquadri_scritti", 0)) > 0:
+		var n_rw := int(rap["riquadri_scritti"])
+		nota_testi += " %s." % ("1 riquadro di testo con un testo fisso: non importato" if n_rw == 1
+			else "%d riquadri di testo con un testo fisso: non importati" % n_rw)
+	# R10C (07/12/2026): le dichiarazioni per pezzo («IMPORT_VPX non importato pezzo=… motivo=…») dei pezzi che VPX ha
+	# invisibili ma attivi (collisione o eventi) e che nel nostro tavolo non si possono mettere: il motivo è scritto.
+	var nota_dich := ""
+	if rap.get("dichiarati") is Array and not (rap["dichiarati"] as Array).is_empty():
+		nota_dich = "\n" + "\n".join(PackedStringArray(rap["dichiarati"]))
+	return {"ok": true, "messaggio": "Convertito «%s» da VPX: %s. Non presi: %s. %s%s%s%s%s%s%s%s%s Salva con nome per tenerlo." % [nome, ", ".join(p),
+		"; ".join(s) if not s.is_empty() else "niente", CoperturaVPX.riassunto(cop),
+		("\n" + ImportaVPX.riga_diario(attr)) if not attr.is_empty() else "", " " + nota_sfondo if nota_sfondo != "" else "",
+		nota_suoni, nota_suoni_no, nota_musiche, nota_testi, nota_regole, nota_dich],
+		"presi": rap["presi"], "saltati": rap["saltati"], "copertura": cop, "attribuzione": attr, "sfondo": str(sfondo.get("file", "")),
+		"suoni": nuovo.get("suoni_pezzi", {}), "suoni_non_agganciabili": nuovo.get("suoni_non_agganciabili", []),
+		"musiche": nuovo.get("musiche", {}), "riquadri_script": int(rap.get("riquadri_script", 0)),
+		"riquadri_scritti": int(rap.get("riquadri_scritti", 0)), "testi_ripuliti": ripuliti,
+		"dichiarati": rap.get("dichiarati", []),
+		"punti_pezzi": nuovo.get("punti_pezzi", {}), "regole_importate": nuovo.get("regole_importate", {}),
+		"bonus_tavolo": nuovo.get("bonus_tavolo", {}), "regole_vpx": nuovo.get("regole_vpx", {})}
 ## v0.34 (27/11): grafica cotta da VPX (cartella dell'esportazione 2D) sul tavolo aperto (editor/importa_cottura.gd).
 func _importa_cottura(c: Dictionary) -> Dictionary:
 	var cart := str(c.get("cartella", c.get("file", "")))
@@ -637,6 +814,12 @@ func _importa_cottura(c: Dictionary) -> Dictionary:
 		_annulla.pop_back()
 		return r
 	desc = prova
+	# R10G (07/12): la cottura porta le luci GRANDI del tavolo (gli inserti `lg_…`): è qui che le luci della modalità
+	# (stato delle battaglie, luci obiettivo, luci «pronta») possono prendere il loro id nostro. Non si rilegge lo script:
+	# si rimappano i nomi già letti durante l'importazione delle forme.
+	var luci_modalita := RegoleScriptVPX.aggiorna_luci_modalita(desc, _luci_per_regole(desc))
+	if luci_modalita > 0:
+		r["messaggio"] = "%s Luci della modalità agganciate: %d." % [str(r.get("messaggio", "")), luci_modalita]
 	_pulisci_immagini()
 	_fatto()
 	return r
@@ -772,6 +955,228 @@ func _forma(f) -> Dictionary:
 	_fatto()
 	var fl := FormaTavolo.limita(forma)
 	return {"ok": true, "messaggio": "Forma: larghezza %.0f mm, angolo sinistro %.0f, angolo destro %.0f" % [fl["larghezza"], fl["r_sx"], fl["r_dx"]]}
+
+## R8C (05/12/2026): SUONI DI UN PEZZO di un tavolo importato da VPX (desc["suoni_pezzi"], vedi motore/suoni_pezzi.gd).
+## Comandi: {"azione": "elenco"} (default) · {"azione": "togli", "id": …, "evento"?: …} · {"azione": "metti", "id": …,
+## "evento": …, "file": …, "gain"?: …}. Serve all'editor (pannello del pezzo) e all'AI: il suono agganciato si può
+## cambiare o togliere, e tornare così al nostro suono predefinito per quel pezzo/evento.
+func _suono_pezzo_cmd(c: Dictionary) -> Dictionary:
+	var azione := str(c.get("azione", "elenco"))
+	var id := str(c.get("id", ""))
+	var t: Dictionary = desc.get(SuoniPezzi.CHIAVE, {}) if desc.get(SuoniPezzi.CHIAVE) is Dictionary else {}
+	if azione == "elenco":
+		var righe: Array = []
+		for pid in t:
+			for ev in t[pid]:
+				var v = (t[pid] as Dictionary)[ev]
+				if not v is Dictionary:
+					continue
+				var nomi: Array = (v.get("suoni", []) as Array).map(func(e): return str(e.get("file", "")).get_file())
+				righe.append("%s · %s: %s%s" % [pid, ev, ", ".join(nomi), " (a caso)" if bool(v.get("caso", false)) else ""])
+		righe.sort()
+		return {"ok": true, "messaggio": "Suoni dei pezzi del tavolo: %d (uno per pezzo ed evento)" % righe.size() if not righe.is_empty()
+			else "Questo tavolo non ha suoni dei pezzi (nessun tavolo VPX importato con suoni agganciati)",
+			"suoni": t, "righe": righe, "non_agganciabili": desc.get(SuoniPezzi.CHIAVE_NO, [])}
+	if id == "" or trova(id).is_empty():
+		return {"ok": false, "messaggio": "Scegli un pezzo del tavolo (id)"}
+	if not t.has(id):
+		return {"ok": false, "messaggio": "Il pezzo «%s» non ha suoni del tavolo" % id}
+	if azione == "togli":
+		_ricorda()
+		var ev := str(c.get("evento", ""))
+		if ev == "" or not (t[id] as Dictionary).has(ev):
+			t.erase(id)
+			_fatto()
+			return {"ok": true, "messaggio": "Tolti i suoni del tavolo del pezzo «%s»: torna il nostro suono" % id}
+		(t[id] as Dictionary).erase(ev)
+		_fatto()
+		return {"ok": true, "messaggio": "Tolto il suono del tavolo del pezzo «%s» per l'evento «%s»: torna il nostro suono" % [id, ev]}
+	if azione == "metti":
+		var ev2 := str(c.get("evento", ""))
+		if ev2 == "":
+			return {"ok": false, "messaggio": "Serve l'evento (per esempio: bumper, fionda, bersaglio, spinner, sensore, buca)"}
+		var nome_file := str(c.get("file", "")).get_file()
+		if nome_file == "" or not (nome_file.get_extension().to_lower() in SuoniPezzi.EST):
+			return {"ok": false, "messaggio": "Serve un file di suono (%s)" % ", ".join(SuoniPezzi.EST)}
+		var dove := cartella.path_join(SuoniPezzi.CARTELLA).path_join(nome_file) if cartella != "" else ""
+		var pack := SuoniPezzi.sorgente(desc, cartella)
+		var nel_pack := pack.path_join("sounds").path_join(nome_file) if pack != "" else ""
+		if not FileAccess.file_exists(dove) and not (nel_pack != "" and FileAccess.file_exists(nel_pack)):
+			return {"ok": false, "messaggio": "Non trovo il suono «%s» (né accanto al tavolo né nel pack)" % nome_file}
+		_ricorda()
+		var da: Dictionary = (t[id] as Dictionary).get(ev2, {})
+		(t[id] as Dictionary)[ev2] = {"vpx": str(da.get("vpx", "")), "da": str(da.get("da", "comando")), "caso": false,
+			"suoni": [{"file": SuoniPezzi.CARTELLA + "/" + nome_file, "gain": clampf(float(c.get("gain", 1.0)), 0.0, 4.0)}]}
+		_fatto()
+		return {"ok": true, "messaggio": "Suono del pezzo «%s» per «%s»: %s" % [id, ev2, nome_file]}
+	return {"ok": false, "messaggio": "Azione sconosciuta: %s (elenco, togli, metti)" % azione}
+
+## R9 (06/12/2026): PUNTI AGLI EVENTI DI UN PEZZO di un tavolo importato da VPX (desc["punti_pezzi"], vedi
+## editor/regole_script_vpx.gd). Comandi: {"azione": "elenco"} · {"azione": "metti", "id", "evento", "punti"} ·
+## {"azione": "togli", "id", "evento"?}. Tutto annullabile: l'editor (pannello del pezzo) e l'AI usano gli stessi comandi.
+func _punti_pezzo_cmd(c: Dictionary) -> Dictionary:
+	var azione := str(c.get("azione", "elenco"))
+	var id := str(c.get("id", ""))
+	var t: Dictionary = desc.get(RegoleScriptVPX.CHIAVE, {}) if desc.get(RegoleScriptVPX.CHIAVE) is Dictionary else {}
+	if azione == "elenco":
+		var righe: Array = []
+		for pid in t:
+			for ev in t[pid]:
+				var v = (t[pid] as Dictionary)[ev]
+				if v is Dictionary:
+					righe.append("%s · %s: %d punti (%s)%s" % [pid, ev, int(v.get("punti", 0)), str(v.get("da", "")),
+						", condizionato" if bool(v.get("condizionato", false)) else ""])
+		righe.sort()
+		return {"ok": true, "messaggio": "Punti dei pezzi letti dal tavolo: %d eventi" % righe.size() if not righe.is_empty()
+			else "Questo tavolo non ha punti dei pezzi letti dallo script (nessun tavolo VPX importato con punti)",
+			"punti": t, "righe": righe, "regole_importate": desc.get(RegoleScriptVPX.CHIAVE_RIASSUNTO, {})}
+	if id == "" or trova(id).is_empty():
+		return {"ok": false, "messaggio": "Scegli un pezzo del tavolo (id)"}
+	var ev := str(c.get("evento", ""))
+	if azione == "togli":
+		if not t.has(id):
+			return {"ok": false, "messaggio": "Il pezzo «%s» non ha punti del tavolo" % id}
+		_ricorda()
+		if ev == "" or not (t[id] as Dictionary).has(ev):
+			t.erase(id)
+			_fatto()
+			return {"ok": true, "messaggio": "Tolti i punti del tavolo del pezzo «%s»: tornano i nostri punti" % id}
+		(t[id] as Dictionary).erase(ev)
+		if (t[id] as Dictionary).is_empty():
+			t.erase(id)
+		_fatto()
+		return {"ok": true, "messaggio": "Tolti i punti del tavolo del pezzo «%s» per l'evento «%s»: tornano i nostri" % [id, ev]}
+	if azione == "metti":
+		if ev == "":
+			return {"ok": false, "messaggio": "Serve l'evento (per esempio: bumper, fionda, bersaglio, spinner, sensore, buca)"}
+		var n := int(c.get("punti", 0))
+		if n < 0:
+			return {"ok": false, "messaggio": "I punti non possono essere negativi"}
+		_ricorda()
+		if not t.has(id):
+			t[id] = {}
+		var da: Dictionary = (t[id] as Dictionary).get(ev, {})
+		(t[id] as Dictionary)[ev] = {"punti": n, "vpx": str(da.get("vpx", "")), "da": str(da.get("da", "scelto nell'editor")),
+			"condizionato": bool(da.get("condizionato", false)), "variabile": str(da.get("variabile", ""))}
+		desc[RegoleScriptVPX.CHIAVE] = t
+		_fatto()
+		return {"ok": true, "messaggio": "Punti del pezzo «%s» per «%s»: %d (al posto dei nostri)" % [id, ev, n]}
+	return {"ok": false, "messaggio": "Azione sconosciuta: %s (elenco, metti, togli)" % azione}
+
+## R9B (06/12/2026): BONUS DI FINE PALLINA E MOLTIPLICATORE di un tavolo importato da VPX (desc["bonus_tavolo"], vedi
+## editor/regole_script_vpx.gd). Comandi: {"azione": "elenco"} (default) · {"azione": "togli"} (torna il nostro bonus).
+## Sola lettura più il comando per togliere: le voci non si riscrivono a mano qui (si rifanno reimportando il tavolo).
+func _bonus_tavolo_cmd(c: Dictionary) -> Dictionary:
+	var azione := str(c.get("azione", "elenco"))
+	var b: Dictionary = desc.get(RegoleScriptVPX.CHIAVE_BONUS, {}) if desc.get(RegoleScriptVPX.CHIAVE_BONUS) is Dictionary else {}
+	if azione == "elenco":
+		var righe: Array = []
+		for v in (b.get("voci", []) as Array):
+			if not v is Dictionary:
+				continue
+			var pezzi: Array = []
+			for p in (v.get("pezzi", []) as Array):
+				if p is Dictionary:
+					pezzi.append("%s/%s" % [str(p.get("id", "")), str(p.get("evento", ""))])
+			righe.append("%s: %d per %s (alzato da %s)%s" % [str(v.get("nome", "")), int(v.get("valore", 0)),
+				str(v.get("contatore", "")), ", ".join(pezzi) if not pezzi.is_empty() else "nessun pezzo del tavolo",
+				"; %d incrementi non agganciati" % (v.get("non_agganciati", []) as Array).size() if not (v.get("non_agganciati", []) as Array).is_empty() else ""])
+		var m: Dictionary = b.get("moltiplicatore", {}) if b.get("moltiplicatore") is Dictionary else {}
+		if not m.is_empty():
+			var da: Array = []
+			for d in (m.get("da", []) as Array):
+				if d is Dictionary:
+					da.append("%s (+%d da %d pezzi)" % [str(d.get("sub", "")), int(d.get("quanto", 1)), (d.get("pezzi", []) as Array).size()])
+			righe.append("Moltiplicatore %s: da ×%d%s%s" % [str(m.get("nome", "")), int(m.get("iniziale", 0)),
+				(" fino a ×%d" % int(m.get("massimo", 0))) if int(m.get("massimo", 0)) > 0 else "",
+				(" (alzato da " + ", ".join(da) + ")") if not da.is_empty() else ""])
+		return {"ok": true, "messaggio": ("Bonus di fine pallina dal tavolo: %d voci" % (b.get("voci", []) as Array).size())
+			if not b.is_empty() else "Questo tavolo non ha un bonus di fine pallina letto dallo script (valgono le nostre voci)",
+			"bonus": b, "righe": righe, "in_tilt": not bool(b.get("in_tilt", false))}
+	if azione == "togli":
+		if b.is_empty():
+			return {"ok": false, "messaggio": "Questo tavolo non ha un bonus di fine pallina dal tavolo"}
+		_ricorda()
+		desc.erase(RegoleScriptVPX.CHIAVE_BONUS)
+		# anche il diario dell'importazione non deve più dire che il bonus è stato importato
+		if desc.get(RegoleScriptVPX.CHIAVE_RIASSUNTO) is Dictionary:
+			(desc[RegoleScriptVPX.CHIAVE_RIASSUNTO] as Dictionary).erase("bonus")
+		_fatto()
+		return {"ok": true, "messaggio": "Bonus del tavolo tolto: al posto suo tornano le nostre voci (bumper, bersagli, rampe)"}
+	return {"ok": false, "messaggio": "Azione sconosciuta: %s (elenco, togli)" % azione}
+
+## R9E5 (06/12/2026): SALVA-PALLINA, TIRO ABILITÀ e PALLINA EXTRA di un tavolo importato da VPX (desc["regole_vpx"], vedi
+## editor/regole_script_vpx.gd). Comandi: {"azione": "elenco"} (default) · {"azione": "togli", "regola": …} con regola
+## «ball_save», «skill_shot» o «extra_ball» (annullabile). Sola lettura più il comando per togliere: le regole non si
+## riscrivono a mano qui (si rifanno reimportando il tavolo). Tolta l'ultima, la chiave non resta nel tavolo.
+func _regole_vpx_cmd(c: Dictionary) -> Dictionary:
+	var azione := str(c.get("azione", "elenco"))
+	var r: Dictionary = desc.get(RegoleScriptVPX.CHIAVE_REGOLE, {}) if desc.get(RegoleScriptVPX.CHIAVE_REGOLE) is Dictionary else {}
+	if azione == "elenco":
+		var righe: Array = []
+		var b = r.get("ball_save", {})
+		if b is Dictionary and not (b as Dictionary).is_empty():
+			var altre: Array = []
+			for a in (b.get("altre", []) as Array):
+				if a is Dictionary:
+					altre.append("%d s da %s%s" % [int(a.get("secondi", 0)), str(a.get("da", "")),
+						" (premio a caso: non agganciata)" if bool(a.get("caso", false)) else
+						("" if not (a.get("pezzi", []) as Array).is_empty() else " (nessun pezzo del tavolo: non agganciata)")])
+			righe.append("Salva-pallina: %d s all'inizio pallina (Sub «%s»)%s" % [int(b.get("secondi", 0)),
+				str(b.get("da", "")), ("; altre attivazioni: " + ", ".join(altre)) if not altre.is_empty() else ""])
+		var s = r.get("skill_shot", {})
+		if s is Dictionary and not (s as Dictionary).is_empty():
+			var pezzi: Array = []
+			for p in (s.get("pezzi", []) as Array):
+				if p is Dictionary:
+					pezzi.append("%s/%s" % [str(p.get("id", "")), str(p.get("evento", ""))])
+			righe.append("Tiro abilità: %d punti, sale di %d (variabile %s)%s%s" % [int(s.get("valore", 0)),
+				int(s.get("aumento", 0)), str(s.get("variabile", "")),
+				(", dato da " + ", ".join(pezzi)) if not pezzi.is_empty() else " (nessun pezzo del tavolo: non si aggancia)",
+				("; %d s" % int(s.get("secondi", 0))) if int(s.get("secondi", 0)) > 0
+					else "; tempo non scritto nello script (sta nel timer del tavolo)"])
+		var e = r.get("extra_ball", {})
+		if e is Dictionary and not (e as Dictionary).is_empty():
+			var rc = e.get("raccolta", {})
+			var acc: Array = []
+			for a in (e.get("accesa_da", []) as Array):
+				if a is Dictionary:
+					acc.append(str(a.get("sub", "")) + ("" if bool(a.get("agganciata", false)) else " (non agganciata)"))
+			righe.append("Pallina extra: si raccoglie in %s con la luce %s accesa; la luce si accende da %s" % [
+				("%s/%s" % [str(rc.get("id", "")), str(rc.get("evento", ""))]) if rc is Dictionary else "nessun pezzo del tavolo",
+				str(rc.get("luce_vpx", "nessuna")) if rc is Dictionary and str(rc.get("luce_vpx", "")) != "" else "nessuna",
+				", ".join(acc) if not acc.is_empty() else "nessuna Sub del tavolo"])
+		var nomi: Array = []
+		for k in NOMI_REGOLE_VPX:
+			if r.has(k):
+				nomi.append(NOMI_REGOLE_VPX[k])
+		return {"ok": true, "messaggio": ("Regole lette dallo script del tavolo: %d (%s)" % [righe.size(), ", ".join(nomi)])
+			if not righe.is_empty() else "Questo tavolo non ha salva-pallina, tiro abilità o pallina extra letti dallo script (valgono le nostre regole)",
+			"regole": r, "righe": righe}
+	if azione == "togli":
+		var chiave := str(c.get("regola", ""))
+		if not NOMI_REGOLE_VPX.has(chiave):
+			return {"ok": false, "messaggio": "Regola sconosciuta: %s (ball_save, skill_shot, extra_ball)" % chiave}
+		if not r.has(chiave):
+			return {"ok": false, "messaggio": "Questo tavolo non ha la regola «%s» letta dallo script" % NOMI_REGOLE_VPX[chiave]}
+		_ricorda()
+		var resta := r.duplicate(true)
+		resta.erase(chiave)
+		if resta.is_empty():
+			desc.erase(RegoleScriptVPX.CHIAVE_REGOLE)   # tolta l'ultima: il tavolo torna senza la chiave «regole_vpx»
+		else:
+			desc[RegoleScriptVPX.CHIAVE_REGOLE] = resta
+		# anche il diario dell'importazione non deve più nominare la regola tolta (le altre restano)
+		if desc.get(RegoleScriptVPX.CHIAVE_RIASSUNTO) is Dictionary:
+			var sum: Dictionary = desc[RegoleScriptVPX.CHIAVE_RIASSUNTO]
+			var sr = sum.get("regole", {})
+			if sr is Dictionary:
+				(sr as Dictionary).erase(chiave)
+				if (sr as Dictionary).is_empty():
+					sum.erase("regole")
+		_fatto()
+		return {"ok": true, "messaggio": "Regola tolta dal tavolo: %s (al posto suo torna la nostra)" % NOMI_REGOLE_VPX[chiave]}
+	return {"ok": false, "messaggio": "Azione sconosciuta: %s (elenco, togli)" % azione}
 
 func apri(dir: String) -> Dictionary:
 	var d := FileTavolo.leggi(dir.path_join(FILE_TAVOLO))
@@ -1027,6 +1432,8 @@ func _imposta(c: Dictionary) -> Dictionary:
 		var nuovo := str(c.get("valore", ""))
 		if nuovo == "" or not trova(nuovo).is_empty():
 			return {"ok": false, "messaggio": "Nome non valido o già usato"}
+	if t[0] == "buche" and campo in ["ritorno_a", "ritorno_tempo", "ritorno_angolo", "ritorno_forza", "ritorno_inclinazione"]:
+		return _imposta_ritorno(str(c.get("id", "")), campo, c.get("valore"))
 	_ricorda()
 	if campo in ["colore", "colore_2", "aspetto", "bordo", "colore_bordo"] and (c.get("valore") == null or str(c.get("valore")) == "") and t[0] != "nastri":
 		desc[t[0]][t[1]].erase(campo)          # torna come il tavolo
@@ -1040,6 +1447,86 @@ func _imposta(c: Dictionary) -> Dictionary:
 		ultima_luce[campo] = v
 	_fatto()
 	return {"ok": true, "messaggio": "%s = %s" % [campo, str(v)]}
+
+## R8B (04/12): RITORNI fra buche creati o modificati nell'editor. I dati vivono in desc["ritorni"] (stessa forma
+## dell'importazione), così il gioco li legge e l'editor li mostra nel pannello della buca d'ingresso.
+func ritorno(id: String) -> Dictionary:
+	for r in desc.get("ritorni", []):
+		if r is Dictionary and str(r.get("da", "")) == id:
+			return r
+	return {}
+
+func _ritorno_cmd(c: Dictionary) -> Dictionary:
+	var azione := str(c.get("azione", ""))
+	var da := str(c.get("da", ""))
+	if azione == "crea":
+		var a := str(c.get("a", ""))
+		var tda := trova(da)
+		var ta := trova(a)
+		if tda.is_empty() or tda[0] != "buche" or ta.is_empty() or ta[0] != "buche":
+			return {"ok": false, "messaggio": "Il ritorno collega due BUCHE: controlla gli id di partenza e arrivo"}
+		if not ritorno(da).is_empty():
+			return {"ok": false, "messaggio": "La buca «%s» ha già un ritorno: toglilo prima di crearne un altro" % da}
+		_ricorda()
+		if not desc.get("ritorni") is Array:
+			desc["ritorni"] = []
+		var r := {
+			"da": da, "a": a,
+			"tempo": float(c.get("tempo", 0.9)),
+			"angolo": float(c.get("angolo", 0.0)),
+			"forza": float(c.get("forza", 650.0)),
+			"inclinazione": float(c.get("inclinazione", 0.0)),
+			"fonte": "editor",
+		}
+		desc["ritorni"].append(r)
+		_fatto()
+		return {"ok": true, "messaggio": "Ritorno creato: %s → %s" % [da, a]}
+	if azione == "togli":
+		var arr: Array = desc.get("ritorni", [])
+		for i in arr.size():
+			if arr[i] is Dictionary and str(arr[i].get("da", "")) == da:
+				_ricorda()
+				arr.remove_at(i)
+				_fatto()
+				return {"ok": true, "messaggio": "Ritorno da «%s» tolto" % da}
+		return {"ok": false, "messaggio": "Nessun ritorno da «%s»" % da}
+	if azione == "imposta":
+		var r := ritorno(da)
+		if r.is_empty():
+			return {"ok": false, "messaggio": "Crea prima il ritorno (comando «ritorno» con azione «crea»)"}
+		var campo := str(c.get("campo", ""))
+		if campo not in ["a", "tempo", "angolo", "forza", "inclinazione"]:
+			return {"ok": false, "messaggio": "Campo del ritorno sconosciuto: " + campo}
+		var v = c.get("valore")
+		if campo == "a":
+			var ta := trova(str(v))
+			if ta.is_empty() or ta[0] != "buche":
+				return {"ok": false, "messaggio": "La destinazione del ritorno deve essere una buca"}
+		_ricorda()
+		r[campo] = str(v) if campo == "a" else float(v)
+		_fatto()
+		return {"ok": true, "messaggio": "Ritorno %s = %s" % [campo, str(v)]}
+	return {"ok": false, "messaggio": "Azione del ritorno sconosciuta: %s (usa crea, togli o imposta)" % azione}
+
+## Chiamata dal comando «imposta» quando il campo è uno di quelli del PANNELLO RITORNO di una buca.
+## Scrive nel dizionario desc["ritorni"] della buca (non nel pezzo: il motore legge di lì).
+func _imposta_ritorno(id: String, campo: String, valore) -> Dictionary:
+	var chiave := {"ritorno_a": "a", "ritorno_tempo": "tempo", "ritorno_angolo": "angolo",
+		"ritorno_forza": "forza", "ritorno_inclinazione": "inclinazione"}.get(campo, "")
+	if chiave == "":
+		return {"ok": false, "messaggio": "Campo del ritorno sconosciuto: " + campo}
+	var r := ritorno(id)
+	if r.is_empty():
+		return {"ok": false, "messaggio": "Crea prima il ritorno (pannello della buca, oppure comando «ritorno» azione «crea»)"}
+	var v = str(valore) if chiave == "a" else float(valore)
+	if chiave == "a":
+		var ta := trova(str(valore))
+		if ta.is_empty() or ta[0] != "buche":
+			return {"ok": false, "messaggio": "La destinazione del ritorno deve essere una buca"}
+	_ricorda()
+	r[chiave] = v
+	_fatto()
+	return {"ok": true, "messaggio": "Ritorno %s = %s" % [campo, str(v)]}
 
 ## devo sempre cancellare e ridisegnare i muri»): VARCO NEL MURO.
 ## {"comando": "varco", "id": muro, "pos": punto vicino al muro (mm), "larghezza": mm (40), "metti": "" | "cancelli" |
@@ -2242,6 +2729,46 @@ func _imposta_tabellone(c: Dictionary) -> Dictionary:
 		ImportaTabellone.togli(desc)
 		_fatto()
 		return {"ok": true, "messaggio": "Tolta l'immagine: torna il tabellone predefinito dell'editor"}
+	# R12A (09/12/2026): STILE del tabellone scelto da un elenco di bozze (TabelloneStili) e modifiche sopra lo stile.
+	# Si controlla PRIMA di ricordare lo stato, così un comando rifiutato non lascia un «annulla» che non cambia niente.
+	if c.has("stile"):
+		var nome_st := str(c["stile"])
+		if nome_st != "" and not TabelloneStili.esiste(nome_st):
+			return {"ok": false, "messaggio": "Stile del tabellone sconosciuto: " + nome_st}
+		_ricorda()
+		if not desc.get("tabellone") is Dictionary:
+			desc["tabellone"] = {}
+		if nome_st == "":
+			desc["tabellone"].erase("stile")
+			desc["tabellone"].erase("modifiche")
+			_fatto()
+			return {"ok": true, "messaggio": "Tabellone: torna quello di sempre (nessuno stile)"}
+		desc["tabellone"]["stile"] = nome_st
+		_fatto()
+		return {"ok": true, "messaggio": "Stile del tabellone: «%s». Le modifiche che fai adesso stanno sopra lo stile; «Torna allo stile originale» le toglie." % TabelloneStili.nome_esteso(nome_st)}
+	if c.has("modifica"):
+		var campo_mod := str(c["modifica"])
+		var esito_mod := TabelloneStili.controlla_modifica(campo_mod, c.get("valore"))
+		if not bool(esito_mod.get("ok", false)):
+			return esito_mod
+		if TabelloneStili.stile_di(desc) == "":
+			return {"ok": false, "messaggio": "Prima scegli uno stile del tabellone: le modifiche si fanno sopra uno stile"}
+		_ricorda()
+		if not desc.get("tabellone") is Dictionary:
+			desc["tabellone"] = {}
+		if not desc["tabellone"].get("modifiche") is Dictionary:
+			desc["tabellone"]["modifiche"] = {}
+		desc["tabellone"]["modifiche"][campo_mod] = esito_mod["valore"]
+		_fatto()
+		return {"ok": true, "messaggio": str(esito_mod["messaggio"])}
+	if c.has("stile_originale"):
+		var nome_ora := TabelloneStili.stile_di(desc)
+		if nome_ora == "":
+			return {"ok": false, "messaggio": "Nessuno stile scelto: il tabellone è già quello di sempre"}
+		_ricorda()
+		desc["tabellone"].erase("modifiche")
+		_fatto()
+		return {"ok": true, "messaggio": "Tornato allo stile «%s» originale (modifiche tolte)" % TabelloneStili.nome_esteso(nome_ora)}
 	_ricorda()
 	if not desc.get("tabellone") is Dictionary:
 		desc["tabellone"] = {}
@@ -2249,6 +2776,11 @@ func _imposta_tabellone(c: Dictionary) -> Dictionary:
 		desc["tabellone"]["taglio"] = clampf(float(c["taglio"]), 0.0, 1.0)
 		_fatto()
 		return {"ok": true, "messaggio": "Fascia dell'immagine del tabellone: %d%% dall'alto" % int(desc["tabellone"]["taglio"] * 100.0)}
+	# R8A (03/12): quanto scuro il velo fra l'immagine di sfondo e le scritte del tabellone (0 = nessuno, 0,9 = quasi nero)
+	if c.has("velo"):
+		desc["tabellone"]["velo"] = clampf(float(c["velo"]), 0.0, 0.9)
+		_fatto()
+		return {"ok": true, "messaggio": "Velo del tabellone: %d%% di nero sotto le scritte (i numeri restano leggibili)" % int(desc["tabellone"]["velo"] * 100.0)}
 	if c.has("altezza"):
 		desc["tabellone"]["altezza"] = clampf(float(c.get("altezza", 150.0)), 90.0, 220.0)
 	if c.has("scritte"):
@@ -2339,6 +2871,96 @@ func _musica_cmd(c: Dictionary) -> Dictionary:
 	_fatto()
 	var dove: String = ("missione «%s»" % desc["missioni"][mi].get("nome", "")) if ruolo == "missione" else RUOLI_MUSICA[ruolo]
 	return {"ok": true, "messaggio": ("Musica %s: %s" % [dove, nome]) if nome != "" else "Musica %s tolta" % dove}
+
+## R8E (05/12): MUSICHE DEL TAVOLO importato da VPX (desc["musiche"], vedi motore/musiche_pezzi.gd). Sono brani che lo
+## script faceva suonare in ciclo (`PlaySong` → `PlaySound Song, -1`): si leggono (sola lettura) e si possono togliere.
+## Comandi: {"azione": "elenco"} (default) · {"azione": "togli", "file": nome, "momento"?: …}.
+func _musica_tavolo_cmd(c: Dictionary) -> Dictionary:
+	var lista := MusichePezzi.brani(desc)
+	var azione := str(c.get("azione", "elenco"))
+	if azione == "elenco":
+		if lista.is_empty():
+			return {"ok": false, "messaggio": "Questo tavolo non ha musiche sue (nessun tavolo VPX importato con musiche)",
+				"brani": [], "volume": 1.0}
+		var righe: Array = []
+		for b in lista:
+			if not b is Dictionary:
+				continue
+			var mb := MusichePezzi.mb_file(desc, cartella, str(b.get("file", "")))
+			righe.append("%s · %s%s — Sub «%s»%s, %s" % [str(b.get("momento", "sconosciuto")), str(b.get("file", "")),
+				(" (%.1f MB)" % mb) if mb >= 0.0 else "", str(b.get("da", "")),
+				" (scelto a caso dallo script)" if bool(b.get("caso", false)) else "",
+				"fine partita" if str(b.get("momento", "")) == "fine" else ("durante la partita" if str(b.get("momento", "")) == "partita" else ("modalità (non agganciata)" if str(b.get("momento", "")) == "modalita" else "momento non sicuro"))])
+		return {"ok": true, "messaggio": "Musiche del tavolo: %d brani (%s)" % [lista.size(), MusichePezzi.riassunto(desc)],
+			"brani": lista, "righe": righe, "volume": MusichePezzi.volume(desc)}
+	if azione == "togli":
+		var nome := str(c.get("file", "")).get_file()
+		var base := nome.get_basename().to_lower()
+		var momento := str(c.get("momento", ""))
+		if base == "" or not lista.any(func(b): return b is Dictionary and str(b.get("file", "")).get_basename().to_lower() == base):
+			return {"ok": false, "messaggio": "Questo brano non è fra le musiche del tavolo: " + nome}
+		_ricorda()
+		var resta: Array = lista.filter(func(b): return not (b is Dictionary and str(b.get("file", "")).get_basename().to_lower() == base
+			and (momento == "" or str(b.get("momento", "")) == momento)))
+		if resta.is_empty():
+			desc.erase("musiche")                 # tolto l'ultimo brano: il tavolo torna senza la chiave «musiche»
+		else:
+			desc["musiche"]["brani"] = resta
+		_fatto()
+		return {"ok": true, "messaggio": "Musica tolta dal tavolo: %s (il file copiato resta in suoni/)" % nome}
+	return {"ok": false, "messaggio": "Azione sconosciuta: %s (elenco, togli)" % azione}
+
+## R8H (06/12): SEQUENZE DI LUCI del tavolo importato da VPX (desc["sequenze_luci"], lette da
+## editor/sequenze_script_vpx.gd e animate da grafica/sequenze_luci.gd). Si leggono (sola lettura) e si possono togliere
+## (annullabile): una sequenza tolta non anima più le sue luci, che tornano a ubbidire alle regole di luce.
+## Comandi: {"azione": "elenco"} (default) · {"azione": "togli", "nome": …}.
+func _sequenza_luci_cmd(c: Dictionary) -> Dictionary:
+	var lista := SequenzeScriptVPX.sequenze(desc)
+	var azione := str(c.get("azione", "elenco"))
+	if azione == "elenco":
+		if lista.is_empty():
+			return {"ok": false, "messaggio": "Questo tavolo non ha sequenze di luci (nessun tavolo VPX importato con «lightseq»)",
+				"sequenze": [], "righe": []}
+		var righe: Array = []
+		for q in lista:
+			if not q is Dictionary:
+				continue
+			var ani := SequenzeScriptVPX.animazioni(q)
+			# R10E (07/12): gli effetti agganciati agli eventi delle regole, con l'evento di ognuno (sola lettura)
+			var ef: Array = SequenzeScriptVPX.effetti_di(q)
+			var riga_ef := ""
+			if not ef.is_empty():
+				var dove: Array = []
+				for e in ef:
+					for t in SequenzeScriptVPX.etichette_eventi(e):
+						if not dove.has(t):
+							dove.append(t)
+				riga_ef = " · %d effetti agganciati (%s)" % [ef.size(), ", ".join(dove)]
+			righe.append("«%s» · %s · %d luci agganciate%s · %s%s" % [str(q.get("nome", "")),
+				", ".join((q.get("momenti", []) as Array).map(func(m): return str(m))) if not (q.get("momenti", []) as Array).is_empty() else "momento non certo",
+				SequenzeScriptVPX.luci_di(q),
+				"" if (q.get("non_trovate", []) as Array).is_empty() else (" (%d nomi non nel tavolo: %s)" % [(q.get("non_trovate", []) as Array).size(), ", ".join((q.get("non_trovate", []) as Array).map(func(n): return str(n)))]),
+				", ".join(ani) if not ani.is_empty() else "nessuna animazione (solo StopPlay)", riga_ef])
+		return {"ok": true, "messaggio": SequenzeScriptVPX.riassunto(desc), "sequenze": lista, "righe": righe}
+	if azione == "togli":
+		var nome := str(c.get("nome", ""))
+		var i := -1
+		for k in lista.size():
+			if str((lista[k] as Dictionary).get("nome", "")) == nome:
+				i = k
+				break
+		if i < 0:
+			return {"ok": false, "messaggio": "Questa sequenza di luci non è nel tavolo: " + nome}
+		_ricorda()
+		var resta := lista.duplicate()
+		resta.remove_at(i)
+		if resta.is_empty():
+			desc.erase("sequenze_luci")           # tolta l'ultima: il tavolo torna senza la chiave «sequenze_luci»
+		else:
+			desc["sequenze_luci"] = resta
+		_fatto()
+		return {"ok": true, "messaggio": "Sequenza di luci tolta dal tavolo: %s" % nome}
+	return {"ok": false, "messaggio": "Azione sconosciuta: %s (elenco, togli)" % azione}
 
 # ================================================================ MISSIONI A MATTONCINI (v0.10)
 ## Le missioni stanno nel file del tavolo (desc["missioni"]); il gioco le fa avanzare con Mattoncini (motore).
@@ -2836,7 +3458,9 @@ func _rinomina_in(x, vecchio: String, nuovo: String) -> void:
 ## del tavolo (immagini sui pezzi, fondo, immagini sul piano, musiche) ha una FONTE dichiarata in desc["licenze"]
 const FONTI := {"": "DA DICHIARARE", "mia": "fatta da me", "ai": "generata con un servizio di intelligenza artificiale (verifica i termini d'uso)",
 	"cc0": "CC0 / pubblico dominio (es. Freesound CC0)", "licenza": "di terzi con licenza commerciale scritta (scrivi dove nella nota)",
-	"catalogo": "del catalogo dell'editor (fatta da noi)"}
+	"catalogo": "del catalogo dell'editor (fatta da noi)",
+	# R8C (05/12): i suoni di un tavolo di terzi importato sono SUOI: si usano solo in quel tavolo, in locale
+	"tavolo": "del tavolo originale (uso locale: non si ridistribuisce)"}
 const FILE_REGISTRO := "LICENZE_GRAFICA_E_MUSICA.md"
 
 ## Tutti i file usati dal tavolo: [{chiave, tipo, nome, dove: [...]}].
@@ -2855,6 +3479,30 @@ func asset_usati() -> Array:
 	if desc.get("font_file") is Dictionary:
 		for n in desc["font_file"]:
 			per["font:" + str(n)] = {"chiave": "font:" + str(n), "tipo": "font", "nome": str(n), "dove": ["menu e tabellone"]}
+	# R8C (05/12): SUONI DEI PEZZI presi dal tavolo originale (importati da VPX e copiati in suoni/ accanto al tavolo):
+	# ogni file ha la sua riga, con i pezzi e gli eventi in cui si sente. La fonte è il tavolo (vedi FONTI «tavolo»).
+	var tsu: Dictionary = desc.get(SuoniPezzi.CHIAVE, {}) if desc.get(SuoniPezzi.CHIAVE) is Dictionary else {}
+	for pid in tsu:
+		var evs: Dictionary = tsu[pid] if tsu[pid] is Dictionary else {}
+		for ev in evs:
+			var voce = evs[ev]
+			if not voce is Dictionary:
+				continue
+			for e in voce.get("suoni", []):
+				if not e is Dictionary or str(e.get("file", "")) == "":
+					continue
+				var ch2 := "suono:" + str(e["file"]).get_file()
+				if not per.has(ch2):
+					per[ch2] = {"chiave": ch2, "tipo": "suono", "nome": str(e["file"]).get_file(), "dove": []}
+				per[ch2]["dove"].append("%s · %s" % [pid, ev])
+	# R8E (05/12): MUSICHE del tavolo originale: stesso registro dei suoni («suono:», fonte «tavolo», autore del tavolo).
+	for b in MusichePezzi.brani(desc):
+		if not b is Dictionary or str(b.get("file", "")) == "":
+			continue
+		var chm := "suono:" + str(b["file"]).get_file()
+		if not per.has(chm):
+			per[chm] = {"chiave": chm, "tipo": "suono", "nome": str(b["file"]).get_file(), "dove": []}
+		per[chm]["dove"].append("musica · %s" % str(b.get("momento", "sconosciuto")))
 	var mus: Array = []
 	if desc.get("musica") is Dictionary:
 		for ruolo in desc["musica"]:
@@ -2878,6 +3526,18 @@ func fonte_di(chiave: String) -> Dictionary:
 		var v: Dictionary = l[chiave]
 		return v
 	# fonte predefinita delle musiche: dalla configurazione (config/gioco.cfg, [musica] fonte_musica); "" = da dichiarare
+	# R8C: i SUONI di un tavolo importato sono del tavolo originale (uso locale: non si ridistribuiscono) e la nota porta
+	# l'autore del tavolo preso dall'attribuzione di R8A.
+	if chiave.begins_with("suono:"):
+		var attr: Dictionary = desc.get("attribuzione", {}) if desc.get("attribuzione") is Dictionary else {}
+		var au := str(attr.get("autori", "")).strip_edges()
+		var no := str(attr.get("nome", "")).strip_edges()
+		var nota := "suono del tavolo originale"
+		if no != "":
+			nota += " «%s»" % no
+		if au != "":
+			nota += " di " + au
+		return {"fonte": "tavolo", "nota": nota}
 	return {"fonte": str(Parametri.valore("musica", "fonte_musica", "")) if chiave.begins_with("musica:") else "", "nota": ""}
 
 func _licenze_cmd(c: Dictionary) -> Dictionary:
@@ -2916,7 +3576,14 @@ func _licenze_cmd(c: Dictionary) -> Dictionary:
 			mancano += 1
 		righe.append("| %s | %s | %s | %s | %s |" % [a["nome"], a["tipo"], ", ".join(a["dove"]) if not a["dove"].is_empty() else "—", FONTI.get(str(fo["fonte"]), "?"), str(fo.get("nota", "")).replace("|", "/")])
 	righe.append("")
-	righe.append("Suoni degli effetti: generati dal codice dell'editor o del catalogo del gioco (nessun suono di terzi). Caratteri: Noto (SIL Open Font License).")
+	var ha_suoni := false
+	for a in asset_usati():
+		if str(a["tipo"]) == "suono":
+			ha_suoni = true
+			break
+	righe.append("Suoni degli effetti: generati dal codice dell'editor o del catalogo del gioco (nessun suono di terzi)." if not ha_suoni
+		else "Suoni degli effetti dei pezzi: quelli del TAVOLO ORIGINALE (elenco sopra, uso locale: non si ridistribuiscono); gli altri generati dal codice dell'editor o del catalogo del gioco.")
+	righe.append("Caratteri: Noto (SIL Open Font License).")
 	var fa := FileAccess.open(cartella.path_join(FILE_REGISTRO), FileAccess.WRITE)
 	if fa == null:
 		return {"ok": false, "messaggio": "Non riesco a scrivere il registro"}

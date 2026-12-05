@@ -86,7 +86,7 @@ const TIPI := {
 	"campi": {"nome": "Pozzo / magnete", "breve": "Pozzo", "categoria": "Speciali", "colore": Color(0.75, 0.4, 1.0),
 		"campi": [
 			{"k": "pos", "nome": "Posizione", "tipo": "vec", "unita": "mm"},
-			{"k": "tipo", "nome": "Tipo", "tipo": "scelta", "opzioni": ["pozzo", "magnete", "attira"]},
+			{"k": "tipo", "nome": "Tipo", "tipo": "scelta", "opzioni": ["pozzo", "magnete", "attira", "gira"]},
 			{"k": "raggio", "nome": "Raggio d'azione", "tipo": "num", "unita": "mm", "min": 20.0, "max": 150.0},
 			{"k": "forza", "nome": "Forza", "tipo": "num", "min": 500.0, "max": 8000.0, "pro": true},
 			{"k": "acceso", "nome": "Acceso dall'inizio", "tipo": "bool"},

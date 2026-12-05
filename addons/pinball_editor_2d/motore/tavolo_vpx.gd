@@ -313,6 +313,10 @@ func _physics_process(delta: float) -> void:
 			print("LENTO %d ms di fisica in %.1f ms, giri %d, test %d, pallina %s vel %s presa %s" % [n, (Time.get_ticks_usec() - t0) / 1000.0, fisica.conta_giri - g0, fisica.conta_test - c0, vb.pos, vb.vel, vb.locked_in_kicker])
 	for e in fisica.eventi:
 		_evento_vpx(str(e[0]), str(e[1]), e[2])
+	# R11B (09/12/2026): i CAMPI (magnete «attira», pozzo, magnete che prende, piatto rotante) hanno il loro passo anche
+	# qui: la fisica è la stessa di TavoloFisico, cambia solo come si legge e si muove la pallina (funzioni «_campo_…»).
+	# Va dopo la fisica di questo fotogramma, così un magnete acceso da un sensore vale già da subito.
+	_campi_passo(delta)
 	_allinea_dal_motore()
 	# cancelletti: apertura vera (angolo del motore rispetto all'angolo massimo), per la lamina che si alza
 	for cg in d.get("cancelli", []):
@@ -400,19 +404,102 @@ func _allinea_dal_motore() -> void:
 			porte_aperte[id] = not acceso
 	fisica.scritture.clear()
 
+## R11B (09/12/2026): I CAMPI E IL MOTORE VPX. La fisica dei campi (accelerazione, smorzamento, piatto rotante) sta in
+## UNA funzione sola, `TavoloFisico._campi_passo`: qui si dice soltanto COME si legge e si muove la pallina del motore
+## (posizione del centro in mm dell'editor, velocità in mm/s, spinta come somma di velocità) e quando un campo la può
+## toccare. Le scritture restano nel rispecchio GDScript della pallina e il motore le riceve al passo successivo
+## (`FisicaVPX._allinea_palline`), come per la spinta del mobile e per le regole del gioco.
+const CAMPO_QUOTA_VPX := 50.0        # unità VPX sopra il piano (27 mm): più in alto la pallina è salita su una rampa
+
+func _campo_corpi() -> Array:
+	var out: Array = []
+	if fisica == null:
+		return out
+	for b in palline:
+		if is_instance_valid(b) and _vpx_di.has(b):
+			out.append(b)
+	return out
+
+## Un campo tocca solo la pallina che sta SUL piano di gioco: col motore VPX la quota è quella vera del centro della
+## pallina (col motore dell'editor i piani sono i livelli e una pallina su un binario è già esclusa da _campo_muovibile).
+func _campo_muovibile(c, cp: Dictionary) -> bool:
+	var vb = _vpx_di.get(c)
+	if vb == null or fisica == null or not fisica.palline.has(vb):
+		return false
+	if not super._campo_muovibile(c, cp):
+		return false
+	return vb.pos.z - vb.radius < CAMPO_QUOTA_VPX
+
+func _campo_pos(c) -> Vector2:
+	var vb = _vpx_di.get(c)
+	return a_mm(vb.pos) if vb != null else super._campo_pos(c)
+
+func _campo_vel(c) -> Vector2:
+	var vb = _vpx_di.get(c)
+	if vb == null:
+		return super._campo_vel(c)
+	return Vector2(vb.vel.x, vb.vel.y) * MM * 100.0        # unità VPX per 10 ms -> mm/s
+
+func _campo_spingi(c, dv: Vector2) -> void:
+	var vb = _vpx_di.get(c)
+	if vb == null:
+		super._campo_spingi(c, dv)
+		return
+	vb.vel += Vector3(dv.x, dv.y, 0.0) / MM * 0.01         # mm/s -> unità VPX per 10 ms
+
+func _campo_metti(c, pos: Vector2, vel: Vector2) -> void:
+	var vb = _vpx_di.get(c)
+	if vb == null:
+		super._campo_metti(c, pos, vel)
+		return
+	vb.pos = Vector3(pos.x / MM, pos.y / MM, vb.pos.z)
+	vb.vel = Vector3(vel.x, vel.y, 0.0) / MM * 0.01
+
+## Col motore VPX la pallina non si può «afferrare» come nel motore dell'editor (è il motore a muoverla): la si tiene
+## scrivendo a ogni fotogramma la posizione del centro del magnete e la velocità zero. La pallina resta lì (la gravità
+## del motore lavora dentro i suoi passi da 1 ms: lo scarto è sotto il decimo di millimetro).
+func _campo_tieni(c, pos: Vector2) -> void:
+	if _vpx_di.has(c):
+		_campo_metti(c, pos, Vector2.ZERO)
+	else:
+		super._campo_tieni(c, pos)
+
+func _campo_rilascia(c, vel: Vector2) -> void:
+	if _vpx_di.has(c):
+		_campo_spingi(c, vel)
+	else:
+		super._campo_rilascia(c, vel)
+
+## R11A: una buca comandata dallo script (abilita/spenta). Oltre allo stato del gioco si spegne la forma d'urto vera nel
+## motore VPX: `solido()` scrive `m_enabled` dell'oggetto della buca, la stessa cosa che fa `Kicker.Enabled` in VPX
+## (`put_Enabled` aggiorna `m_phitkickercircle->m_enabled`), in GDScript e nel mondo C++.
+func abilita_buca(id: String, acceso: bool) -> void:
+	super.abilita_buca(id, acceso)
+	if fisica == null:
+		return
+	for bu in d.get("buche", []):
+		if str(bu.get("id", "")) == id:
+			var v := str(bu.get("vpx", ""))
+			if v != "":
+				fisica.solido(v, acceso)
+			return
+
 func _calcia(k) -> void:
+	var info := {}
+	for bu in d.get("buche", []):
+		if str(bu.get("vpx", "")).to_lower() == k.parte.to_lower():
+			info = bu
 	var sc = _calci.get(k.parte.to_lower())
 	if sc != null:
 		k.kick(float(sc[0]), float(sc[1]), float(sc[2]))   # calcio scritto nello script del tavolo (come in VPX)
-		return
-	var cat_id: Array = _id_di.get(k.parte.to_lower(), [])
-	var info := {}
-	for bu in d.get("buche", []):
-		if cat_id.size() == 2 and str(bu.get("id", "")) == cat_id[1]:
-			info = bu
-	var dir: Vector2 = Vector2(info.get("uscita_dir", Vector2(0, -1))).normalized()
-	var vel := float(info.get("uscita_vel", 650.0)) / MM * 0.01
-	k.kick(rad_to_deg(atan2(dir.x, -dir.y)), vel)
+	else:
+		var dir: Vector2 = Vector2(info.get("uscita_dir", Vector2(0, -1))).normalized()
+		var vel := float(info.get("uscita_vel", 650.0)) / MM * 0.01
+		k.kick(rad_to_deg(atan2(dir.x, -dir.y)), vel)
+	# R11C: il corpo del timer che ricalcia la pallina chiede anche altre palline (`AddMultiball n`): le mette in gioco
+	# il multiball delle regole (come per i ritorni fra buche di R11A)
+	if int(info.get("multiball_al_ritorno", 0)) > 0:
+		palline_multiball_attese += int(info["multiball_al_ritorno"])
 
 ## R6 (04/12/2026): i ritorni fra buche per NOME di VPX, dallo script del tavolo (ScriptVPX.ritorni: la buca che
 ## distrugge, i timer accesi in catena con i loro intervalli, la buca che crea e il suo calcio). Per i tavoli importati
@@ -433,6 +520,7 @@ func _carica_ritorni_vpx(sv: Dictionary) -> void:
 			"angolo": float(k[0]) if k.size() > 0 else 0.0,
 			"forza": float(k[1]) * 53.975 if k.size() > 1 else 0.0,   # unità VPX/10 ms -> mm/s
 			"inclinazione": float(k[2]) if k.size() > 2 else 0.0,
+			"multiball": int(r.get("multiball", 0)),
 		}
 	if not _ritorni_nomi.is_empty():
 		print("RITORNI fra buche (script): %s" % str(_ritorni_nomi.keys()))
@@ -452,20 +540,26 @@ func _entra_ritorno_vpx(nome: String, vb) -> void:
 	if is_instance_valid(b):
 		b.queue_free()
 	_ritorni_vpx.append([float(r.get("tempo", 0.0)), {"vpx": nome, "a": str(r.get("a", "")),
-		"angolo": r.get("angolo", 0.0), "forza": r.get("forza", 0.0), "inclinazione": r.get("inclinazione", 0.0), "id": ""}])
+		"angolo": r.get("angolo", 0.0), "forza": r.get("forza", 0.0), "inclinazione": r.get("inclinazione", 0.0),
+		"multiball": int(r.get("multiball", 0)), "id": ""}])
 
 ## R6: fa nascere la pallina nella buca d'uscita indicata per nome di VPX (per l'editor: per id).
 func _nasce_da_ritorno(r: Dictionary) -> void:
 	var k = null
 	var pos := Vector2.ZERO
-	if str(r.get("a", "")) != "" and fisica != null:
-		k = fisica.buca(str(r.get("a", "")))
+	var a_id := str(r.get("a", ""))
+	# R8B: «a» può essere il NOME VPX (ritorni dello script) oppure l'ID della buca dell'editor (ritorni salvati).
+	# Col motore VPX la buca vera si cerca sempre per nome VPX (campo «vpx» del pezzo).
+	var a_vpx := a_id
+	for bu in d.get("buche", []):
+		if str(bu.get("id", "")) == a_id:
+			a_vpx = str(bu.get("vpx", a_id))
+			pos = Vector2(bu["pos"])
+			break
+	if a_vpx != "" and fisica != null:
+		k = fisica.buca(a_vpx)
 	if k != null:
 		pos = a_mm(Vector3(k.center.x, k.center.y, 0.0))
-	else:
-		for bu in d.get("buche", []):
-			if str(bu.get("id", "")) == str(r.get("a", "")):
-				pos = Vector2(bu["pos"])
 	if pos == Vector2.ZERO:
 		return
 	var b: Pallina = super._nuova_pallina(pos)        # nodo Pallina (la palla nel motore la crea la buca, come VPX)
@@ -502,6 +596,9 @@ func _nasce_da_ritorno(r: Dictionary) -> void:
 	b.dal_lancio = 0.0
 	b.ignora_buche = 0.8
 	_segnala("buca", str(r.get("id", "")), a_mm(vb.pos))
+	# R11A: `AddMultiball n` nel corpo del timer che fa riapparire la pallina: n palline in più (multiball di R10B)
+	if int(r.get("multiball", 0)) > 0:
+		palline_multiball_attese += int(r["multiball"])
 
 func _kick_angolo(r: Dictionary) -> float:
 	return float(r.get("angolo", 0.0))
@@ -537,29 +634,14 @@ func _esci_ritorno(_b, r: Dictionary) -> void:
 			dest = bu
 	if dest.is_empty() or fisica == null:
 		return
-	var nuova: Pallina = _nuova_pallina(Vector2(dest["pos"]))
-	var vb = _vpx_di.get(nuova)
-	if vb == null:
-		return
-	var k = fisica.buca(str(dest.get("vpx", "")))
-	if k != null:
-		vb.pos = Vector3(k.center.x, k.center.y, k.bb_min.z + 0.1 + vb.radius)
-	var a := deg_to_rad(float(r.get("angolo", 0.0)))
-	var inc := deg_to_rad(float(r.get("inclinazione", 0.0)))
-	# mm/s -> unità VPX per 10 ms (1 unità = 0,53975 mm, 100 passi da 10 ms al secondo)
-	var velocita := float(r.get("forza", 0.0)) / (0.53975 * 100.0)
-	var sz := sin(inc) * velocita
-	var v := velocita
-	if sz > 0.0:
-		v *= cos(inc)                                  # come KickXYZ: la velocità orizzontale si accorcia se sale
-	vb.vel = Vector3(sin(a) * v, -cos(a) * v, sz)
-	vb.locked_in_kicker = false
-	vb.coll.hitflag = false
-	nuova.global_position = a_mm(vb.pos)
-	nuova.quota_vpx = vb.pos.z
-	nuova.dal_lancio = 0.0
-	nuova.ignora_buche = 0.8
-	_segnala("buca", str(dest.get("id", "")), a_mm(vb.pos))
+	# R8B: il ritorno salvato nel tavolo ha «a» = id della buca dell'editor, ma il motore VPX conosce il NOME VPX
+	# (campo «vpx»). Si passa dal percorso di VPX (`Kicker::CreateSizedBallWithMass` + `KickXYZ`): la pallina nasce
+	# DENTRO la buca, con il suo volume segnato, quindi la buca non la riprende subito (era il difetto della prima
+	# versione: creata al centro e poi calciata a mano, il kicker la ricatturava e la velocità tornava 0).
+	var rr: Dictionary = r.duplicate()
+	rr["a"] = str(dest.get("vpx", dest.get("id", "")))
+	rr["id"] = str(dest.get("id", ""))
+	_nasce_da_ritorno(rr)
 
 func _evento_vpx(tipo: String, parte: String, vb) -> void:
 	# R6: buca che DISTRUGGE la pallina e la fa rinascere altrove (per nome di VPX: funziona anche se la buca non è un

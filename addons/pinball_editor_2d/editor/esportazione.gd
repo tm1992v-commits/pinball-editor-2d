@@ -88,6 +88,50 @@ static func _sha512_file(f: String) -> String:
 	OS.execute("sha512sum", [f], out, true)
 	return "\n".join(out).split(" ")[0].strip_edges()
 
+## R8F (05/12/2026): I SUONI E LE MUSICHE DEL TAVOLO DENTRO IL GIOCO ESPORTATO. Il gioco li cerca in
+## `<cartella del file del tavolo>/suoni/` (motore/main.gd: `cartella_suoni`), quindi vanno copiati in `gioco/suoni/`
+## della cartella che si esporta: SOLO i file elencati in `desc["suoni_pezzi"]` e `desc["musiche"]` (non tutta la
+## cartella `suoni/`, non i file estranei), presi da `<cartella del tavolo>/suoni/`. Vale per OGNI piattaforma e per
+## OGNI tavolo (D-029); un tavolo senza suoni del tavolo non copia niente e l'esportazione resta identica a prima.
+## Il valore nel tavolo è il percorso che il gioco usa (`suoni.path_join(valore)`): il file di partenza si cerca in
+## `suoni/` col suo nome, il file di arrivo si mette in `gioco/suoni/` con lo STESSO valore, così il gioco lo trova.
+## Ritorna {"attesi": quanti file servono, "file": copiati, "mb": MB copiati, "mancanti": [valori senza file]}.
+static func copia_suoni_tavolo(desc: Dictionary, cartella_tavolo: String, cartella_gioco: String) -> Dictionary:
+	var out := {"attesi": 0, "file": 0, "mb": 0.0, "mancanti": []}
+	var usati := SuoniPezzi.file_usati(desc)
+	for f in MusichePezzi.file_usati(desc):
+		usati[f] = int(usati.get(f, 0)) + 1
+	out["attesi"] = usati.size()
+	if usati.is_empty() or cartella_tavolo == "" or cartella_gioco == "":
+		return out
+	var da_cartella := cartella_tavolo.path_join(SuoniPezzi.CARTELLA)
+	var a_cartella := cartella_gioco.path_join(SuoniPezzi.CARTELLA)
+	for rel in usati:
+		var valore := str(rel)
+		var da := da_cartella.path_join(valore.get_file())
+		var a := a_cartella.path_join(valore)
+		if not FileAccess.file_exists(da):
+			out["mancanti"].append(valore)
+			continue
+		DirAccess.make_dir_recursive_absolute(a.get_base_dir())
+		if DirAccess.copy_absolute(da, a) != OK:
+			out["mancanti"].append(valore)
+			continue
+		out["file"] = int(out["file"]) + 1
+		out["mb"] = float(out["mb"]) + float(FileAccess.get_file_as_bytes(a).size()) / 1048576.0
+	return out
+
+## Pezzo di frase per il messaggio dell'esportazione: quanti suoni/musiche del tavolo sono entrati nel gioco (e quali
+## file non si sono trovati). "" per un tavolo senza suoni del tavolo (messaggio identico a prima, R8F).
+static func riga_suoni_tavolo(r: Dictionary) -> String:
+	if int(r.get("attesi", 0)) == 0:
+		return ""
+	var manc: Array = r.get("mancanti", []) if r.get("mancanti") is Array else []
+	var riga := ", con %d suoni/musiche del tavolo (%.1f MB)" % [int(r.get("file", 0)), float(r.get("mb", 0.0))]
+	if not manc.is_empty():
+		riga += "; %d file del tavolo NON trovati in suoni/: %s" % [manc.size(), ", ".join(manc.slice(0, 6))]
+	return riga
+
 static func cartella_gioco() -> String:
 	return ProjectSettings.globalize_path("res://gioco")
 
@@ -120,6 +164,9 @@ static func esporta(p: ProgettoEditor, piattaforma: String, conferma_utente := f
 	if DirAccess.dir_exists_absolute(mus):
 		for f in DirAccess.get_files_at(mus):
 			DirAccess.copy_absolute(mus.path_join(f), gioco.path_join("musica").path_join(f))
+	# R8F (05/12): i SUONI e le MUSICHE DEL TAVOLO (quelli elencati nel tavolo, non tutta la cartella suoni/) dentro il
+	# gioco: il gioco li cerca in gioco/suoni/ accanto al file del tavolo, anche dentro il pacchetto esportato
+	var su := copia_suoni_tavolo(d, p.cartella, gioco)
 	# 2) esportazione con Godot
 	var out_dir := p.cartella.path_join("esportati").path_join(piattaforma)
 	DirAccess.make_dir_recursive_absolute(out_dir)
@@ -159,7 +206,7 @@ static func esporta(p: ProgettoEditor, piattaforma: String, conferma_utente := f
 	if FileAccess.file_exists(reg):
 		DirAccess.copy_absolute(reg, out_dir.path_join(ProgettoEditor.FILE_REGISTRO))
 	var mb := float(FileAccess.open(out, FileAccess.READ).get_length()) / 1048576.0
-	return {"ok": true, "messaggio": "Gioco %s pronto: %s (%.0f MB), con i file legali e il registro licenze" % [pf["nome"], out.get_file(), mb], "file": out}
+	return {"ok": true, "messaggio": "Gioco %s pronto: %s (%.0f MB)%s, con i file legali e il registro licenze" % [pf["nome"], out.get_file(), mb, riga_suoni_tavolo(su)], "file": out}
 
 ## PROGETTO GODOT 4.7 completo e indipendente: motore, grafica, menu, il tavolo in res://gioco/tavolo.tavolo (testo
 ## leggibile), le immagini come file PNG in res://gioco/immagini/, le musiche, i file legali e un LEGGIMI in italiano.
@@ -194,6 +241,9 @@ static func esporta_progetto(p: ProgettoEditor, cartella_out := "") -> Dictionar
 	if DirAccess.dir_exists_absolute(mus):
 		for f in DirAccess.get_files_at(mus):
 			DirAccess.copy_absolute(mus.path_join(f), gioco.path_join("musica").path_join(f))
+	# R8F (05/12): anche nel PROGETTO Godot (e quindi nel sorgente del Rilascio ufficiale, che si compila da qui) i suoni
+	# e le musiche del tavolo elencati nel tavolo stanno in gioco/suoni/, esattamente dove il gioco li cerca
+	var su := copia_suoni_tavolo(d, p.cartella, gioco)
 	# nome del progetto = nome del tavolo
 	var pg := out.path_join("project.godot")
 	var testo := FileAccess.get_file_as_string(pg)
@@ -219,7 +269,7 @@ static func esporta_progetto(p: ProgettoEditor, cartella_out := "") -> Dictionar
 	if lg != null:
 		lg.store_string(LEGGIMI_GODOT.replace("{TITOLO}", titolo.capitalize()).replace("{DATA}", Time.get_date_string_from_system()))
 		lg.close()
-	return {"ok": true, "messaggio": "Progetto Godot pronto (%d immagini come PNG): cartella «esportati/progetto_godot/%s». Aprilo in Godot con «Apri in Godot» o da Godot → Importa → project.godot" % [n_img, nome_file(p)], "file": out}
+	return {"ok": true, "messaggio": "Progetto Godot pronto (%d immagini come PNG)%s: cartella «esportati/progetto_godot/%s». Aprilo in Godot con «Apri in Godot» o da Godot → Importa → project.godot" % [n_img, riga_suoni_tavolo(su), nome_file(p)], "file": out}
 
 ## Copia ricorsiva (senza le cartelle di FUORI_DAL_PROGETTO al primo livello e senza i file .tmp).
 static func _copia_cartella(da: String, a: String, radice := false) -> void:

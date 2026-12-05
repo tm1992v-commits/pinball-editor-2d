@@ -475,7 +475,8 @@ const DURATA_REAZIONE := 0.8
 ## RegiaDati.MODI_LUCE) e le reazioni «ruota» / «sposta» (va in una posizione e ci resta o torna indietro).
 static func giocattolo(de: Dictionary) -> bool:
 	return PittorePezzi.ha_immagine(de) and (str(de.get("sempre", "")) != "" or str(de.get("reagisce", "")) != ""
-		or str(de.get("mostra_modo", "")) != "" or str(de.get("segue_paletta", "")) != "")
+		or str(de.get("mostra_modo", "")) != "" or str(de.get("segue_paletta", "")) != ""
+		or str(de.get("gira_con", "")) != "")
 
 ## Stato «si vede» di un'immagine con una regola (0 nascosta, 1 visibile, 2 lampeggia), con le stesse regole delle
 ## luci del piano. Senza regola o senza partita (anteprima dell'editor): visibile.
@@ -504,8 +505,9 @@ func _crea_giocattoli() -> void:
 		if fot.size() > 1:
 			sp.set_meta("fotogrammi", fot)
 		(_giochi_sopra if bool(de.get("sopra", false)) else _giochi_sotto).add_child(sp)
-		# [Sprite2D, decorazione, tempo della reazione, posizione del movimento 0..1, dove deve andare 0/1, ritorno (s)]
-		_giochi.append([sp, de, 0.0, 0.0, 0.0, 0.0])
+		# [Sprite2D, decorazione, tempo della reazione, posizione del movimento 0..1, dove deve andare 0/1, ritorno (s),
+		#  giro accumulato (rad) per le immagini che girano SOLO col timer dello script acceso (R11A)]
+		_giochi.append([sp, de, 0.0, 0.0, 0.0, 0.0, 0.0])
 	_muovi_giocattoli(0.0)
 
 func _muovi_giocattoli(delta: float) -> void:
@@ -532,6 +534,17 @@ func _muovi_giocattoli(delta: float) -> void:
 		var rot := float(de.get("angolo", 0.0))
 		var pos: Vector2 = de["pos"]
 		var luce := 1.0
+		# R11A: un'immagine che lo script ruota DENTRO un timer comandato gira solo mentre il timer è acceso (in anteprima,
+		# senza partita, gira sempre: si vede com'è). Il giro si ACCUMULA: da fermo resta dove era, non salta al tempo.
+		var col_timer := str(de.get("gira_con", ""))
+		if col_timer != "":
+			if regole == null or not regole.has_method("timer_acceso") or regole.timer_acceso(col_timer):
+				g[6] = float(g[6]) + float(de.get("gira_vel", 1.2)) * delta
+			if sp.has_meta("fotogrammi"):
+				var fl2: Array = sp.get_meta("fotogrammi")
+				sp.texture = fl2[int(floor(fposmod(float(g[6]), TAU) / TAU * fl2.size())) % fl2.size()]
+			else:
+				rot += float(g[6])
 		match str(de.get("sempre", "")):
 			"gira":
 				# 0.37: velocità propria (rad/s, es. dal timer dello script VPX); con i fotogrammi cambia immagine invece di ruotare
@@ -1196,6 +1209,10 @@ func _disegna_dinamico(n: Node2D) -> void:
 
 	# bersagli (abbattibili: giù = solo un segno sul piano)
 	for b in desc["bersagli"]:
+		# R10C: bersaglio INVISIBILE (in VPX `visible: false` con `collidable`): la pallina lo sente e manda l'evento,
+		# ma in partita non si vede (prima si sarebbe disegnato lo stesso).
+		if PittorePezzi.invisibile(b):
+			continue
 		var giu: bool = tavolo.bersagli_giu.get(b["id"], false)
 		if Cotto.ha(b) and not PittorePezzi.solo_fisica(b) and not _pronte.has("bersaglio"):
 			# 0.37 (PERF-006): bersaglio con le immagini cotte: niente colori da calcolare, solo l'immagine giusta

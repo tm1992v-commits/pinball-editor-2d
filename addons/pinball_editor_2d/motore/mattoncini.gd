@@ -20,6 +20,11 @@
 class_name Mattoncini
 extends RefCounted
 
+## R10E (07/12/2026): una missione è stata COMPLETATA adesso. `origine_sub` = la Sub dello script del tavolo da cui la
+## missione è nata (i BANCHI importati, desc["banchi_tavolo"]): serve agli effetti di luce agganciati a quell'evento
+## (motore/effetti_luci.gd). Vuoto per le missioni scritte a mano nell'editor.
+signal completata(id: String, origine_sub: String)
+
 ## Callback verso le regole della partita (RegoleBase): punti, messaggi, effetti, premi.
 var regole: Node
 var missioni: Array = []
@@ -509,6 +514,14 @@ func _fase_fatta(t: float, pos: Vector2) -> void:
 		corrente = -1
 		pausa_fino = t + 2.5
 		_premia(m.get("premio", {}) if m.get("premio") is Dictionary else {}, pos, nome_di(m).to_upper() + " " + Testi.t("COMPLETATA"))
+		# R9D (06/12): riga di prova per i BANCHI importati dal tavolo originale (missione con «banco»): la stampa il
+		# motore come tutte le altre righe di prova (vedi PUNTI_TAVOLO, BONUS_TAVOLO), così si legge nella partita vera.
+		if m.get("banco") is Dictionary:
+			var pbanco: Dictionary = m.get("premio", {}) if m.get("premio") is Dictionary else {}
+			print("BANCO_TAVOLO nome=%s completato premio=%d sub=%s" % [str(m.get("nome", "")), int(pbanco.get("punti", 0)),
+				str((m["banco"] as Dictionary).get("sub", ""))])
+		# R10E (07/12): la missione è fatta ADESSO: gli effetti di luce agganciati al banco partono da qui
+		completata.emit(mid, str(m.get("origine_sub", "")))
 		regole.effetto.emit("missione_completa", pos)
 		_riprendi(t)
 	else:
@@ -530,7 +543,7 @@ func _fallita(t: float, perche: String) -> void:
 func _premia(pr: Dictionary, pos: Vector2, titolo: String) -> void:
 	var testo: Array = []
 	if int(pr.get("punti", 0)) > 0:
-		regole.aggiungi_punti(int(pr["punti"]) * regole.punti_x)
+		regole.aggiungi_punti(int(pr["punti"]))        # R9C: punti base; `punti_x` lo applica aggiungi_punti
 		testo.append("+" + RegoleBase.formatta(int(pr["punti"]) * regole.punti_x))
 	if int(pr.get("bonus_x", 0)) > 0:
 		regole.moltiplicatore += int(pr["bonus_x"])
@@ -581,7 +594,7 @@ func cattura(pos: Vector2) -> void:
 			break
 	var oid := str(scelto.get("id", ""))
 	presi[oid] = int(presi.get(oid, 0)) + 1
-	regole.aggiungi_punti(int(scelto.get("punti", 10000)) * regole.punti_x)
+	regole.aggiungi_punti(int(scelto.get("punti", 10000)))        # R9C: punti base, `punti_x` una volta sola
 	var rar: String = [Testi.t("comune"), Testi.t("raro"), Testi.t("leggendario")][clampi(int(scelto.get("rarita", 1)) - 1, 0, 2)]
 	regole.messaggio.emit(Testi.t("CATTURATO") + ": " + str(scelto.get("nome", oid)).to_upper(), "%s · %d/%d" % [rar, presi.size(), ogg.size()], 2.5)
 	regole.effetto.emit("cattura", pos)
@@ -593,12 +606,12 @@ func cattura(pos: Vector2) -> void:
 			if str(o.get("id", "")) == dest:
 				presi[dest] = 1
 				nuovo = true
-				regole.aggiungi_punti(int(o.get("punti", 10000)) * 2 * regole.punti_x)
+				regole.aggiungi_punti(int(o.get("punti", 10000)) * 2)        # R9C: base ×2 (evoluzione)
 				regole.messaggio.emit(Testi.t("EVOLUZIONE!"), "%s → %s · %d/%d" % [str(scelto.get("nome", oid)).to_upper(), str(o.get("nome", dest)).to_upper(), presi.size(), ogg.size()], 3.0)
 				regole.effetto.emit("evoluzione", pos)
 				break
 	if presi.size() == ogg.size() and nuovo:
-		regole.aggiungi_punti(int(col.get("premio_completa", 1000000)) * regole.punti_x)
+		regole.aggiungi_punti(int(col.get("premio_completa", 1000000)))        # R9C: punti base, `punti_x` una volta sola
 		regole.messaggio.emit(Testi.t("COLLEZIONE COMPLETA!"), "+" + RegoleBase.formatta(int(col.get("premio_completa", 1000000)) * regole.punti_x), 3.0)
 		regole.effetto.emit("collezione_completa", pos)
 
@@ -620,10 +633,10 @@ func misterioso(pos: Vector2) -> String:
 	match scelto:
 		"punti":
 			var v: int = [25000, 50000, 75000][randi() % 3]
-			regole.aggiungi_punti(v * regole.punti_x)
+			regole.aggiungi_punti(v)        # R9C: punti base, `punti_x` lo applica aggiungi_punti
 			testo = "+" + RegoleBase.formatta(v * regole.punti_x)
 		"punti_grandi":
-			regole.aggiungi_punti(250000 * regole.punti_x)
+			regole.aggiungi_punti(250000)        # R9C: punti base, `punti_x` una volta sola
 			testo = "+" + RegoleBase.formatta(250000 * regole.punti_x)
 		"bonus_x":
 			regole.moltiplicatore += 1
@@ -687,6 +700,16 @@ func _esegui(a: Dictionary, t: float, _pos: Vector2) -> void:
 	# v0.17: spettacolo di luce del tavolo
 	if str(a.get("spettacolo", "")) != "":
 		regole.effetto.emit("spettacolo:" + str(a["spettacolo"]), Vector2.ZERO)
+	# R9D (06/12): alza un CONTATORE DEL BONUS del tavolo (`desc["bonus_tavolo"]`, letto dallo script in R9B): è il
+	# mattoncino minimo per il contatore che nello script alzava il banco di bersagli. Chiave come RegoleBase.chiave_bonus.
+	var bc = a.get("bonus_contatori", [])
+	if bc is Array:
+		for c in bc:
+			if not c is Dictionary:
+				continue
+			var chi := str(c.get("contatore", c.get("nome", "")))
+			if chi != "":
+				regole.conta(RegoleBase.chiave_bonus(chi), int(c.get("quanto", 1)))
 	if str(a.get("messaggio", "")) != "":
 		regole.messaggio.emit(str(a["messaggio"]), "", 2.0)
 	# v0.34 (28/11): SALVA-PALLINA VELOCE: per N secondi OGNI pallina persa torna subito (anche più volte)

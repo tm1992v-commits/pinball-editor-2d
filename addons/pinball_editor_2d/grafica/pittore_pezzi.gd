@@ -41,6 +41,53 @@ static var editor := false
 static func solo_fisica(e) -> bool:
 	return e is Dictionary and bool(e.get("solo_fisica", false))
 
+## R10C (07/12/2026): pezzo INVISIBILE ma ATTIVO (nel formato del tavolo: `visible: false` con `collidable`/`enabled`/`hitEvent`).
+## Regola: in PARTITA non si disegna mai (non si vedeva neanche là, ma genera gli stessi eventi/urti); nell'EDITOR si vede
+## come CONTORNO TRATTEGGIATO, così chi progetta sa che c'è (stessa idea del contorno dei pezzi «solo fisica»).
+static func invisibile(e) -> bool:
+	return e is Dictionary and bool(e.get("invisibile", false))
+
+## Tratteggio di una polilinea (mm): passi di `passo` con metà pieno e metà vuoto. Serve al contorno dei pezzi
+## invisibili: si vede, ma si capisce che non è un pezzo disegnato.
+static func tratteggio(ci: CanvasItem, pts: PackedVector2Array, chiuso: bool, col: Color, w: float, passo := 6.0) -> void:
+	if pts.size() < 2:
+		return
+	var linea := PackedVector2Array(pts)
+	if chiuso and pts[0].distance_to(pts[pts.size() - 1]) > 0.01:
+		linea.append(pts[0])
+	var p := maxf(passo, 1.0)
+	for i in range(1, linea.size()):
+		var a := linea[i - 1]
+		var b := linea[i]
+		var lung := a.distance_to(b)
+		if lung <= 0.001:
+			continue
+		var dir := (b - a) / lung
+		var s := 0.0
+		var pieno := true
+		while s < lung:
+			var fine := minf(s + p * 0.5, lung)
+			if pieno:
+				ci.draw_line(a + dir * s, a + dir * fine, col, w)
+			pieno = not pieno
+			s = fine
+
+## Contorno tratteggiato di un pezzo invisibile: SOLO nell'editor (in partita non si disegna niente).
+static func contorno_invisibile(ci: CanvasItem, chiave: String, e: Dictionary, desc: Dictionary) -> bool:
+	if not editor:
+		return false
+	var sg := sagoma(chiave, e, desc)
+	var pts: PackedVector2Array = sg[0]
+	if chiave == "rampe" or (pts.size() < 2 and e.has("punti")):
+		pts = PackedVector2Array()
+		for q in e.get("punti", []):
+			pts.append(Vector2(q.x, q.y))
+		sg = [pts, false]
+	if pts.size() < 2:
+		return false
+	tratteggio(ci, pts, bool(sg[1]), Color(0.95, 0.75, 1.0, 0.85), 1.4, 7.0)
+	return true
+
 ## G6-F: una porta di un tavolo con la GRAFICA COTTA non si disegna: la sua forma è già nel fondo importato (come tutti
 ## i pezzi fissi, che per questo diventano «solo fisica»). Sui tavoli disegnati nell'editor, che non hanno
 ## «grafica_cotta», le porte si disegnano come sempre. Una porta con un'immagine sua resta disegnata anche sul cotto.
@@ -524,6 +571,12 @@ static func decorazione(ci: CanvasItem, e: Dictionary, desc: Dictionary, base :=
 # ================================================================ disegno di un pezzo qualsiasi
 ## stato (gioco): "giu" (bersaglio abbattuto), "flash" 0-1, "col" (colore della regia), "senza_piastra" (spinner).
 static func disegna(ci: CanvasItem, chiave: String, e: Dictionary, desc: Dictionary, base := Transform2D.IDENTITY, stato := {}) -> void:
+	# R10C: un pezzo invisibile ma attivo NON si disegna in partita; nell'editor si vede come contorno tratteggiato
+	if invisibile(e):
+		if editor:
+			ci.draw_set_transform_matrix(base)
+			contorno_invisibile(ci, chiave, e, desc)
+		return
 	if solo_fisica(e):
 		if editor:
 			ci.draw_set_transform_matrix(base)

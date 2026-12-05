@@ -103,20 +103,15 @@ var _file_cache := {}
 func _carica_esterno(percorso: String) -> AudioStream:
 	if _file_cache.has(percorso):
 		return _file_cache[percorso]
-	if not FileAccess.file_exists(percorso):
+	# R8F: dentro il gioco esportato il file è una RISORSA importata (vedi `esiste`/_apri_audio), non un file leggibile
+	var s := _apri_audio(percorso)
+	if s == null:
 		return null
-	var s: AudioStream = null
-	match percorso.get_extension().to_lower():
-		"ogg":
-			s = AudioStreamOggVorbis.load_from_file(percorso)
-		"mp3":
-			var m := AudioStreamMP3.new()
-			m.data = FileAccess.get_file_as_bytes(percorso)
-			s = m
-		"wav":
-			s = AudioStreamWAV.load_from_file(percorso)
 	if s is AudioStreamMP3 or s is AudioStreamOggVorbis:
 		s.loop = true
+	elif s is AudioStreamWAV:
+		# R8E: anche una musica in WAV (alcuni pack VPX usano musica come suono) si ripete, come il ciclo -1 di VPX
+		(s as AudioStreamWAV).loop_mode = AudioStreamWAV.LOOP_FORWARD
 	_file_cache[percorso] = s
 	return s
 
@@ -149,6 +144,105 @@ func e_segnaposto(nome: String) -> bool:
 
 func pronto() -> bool:
 	return _pronti
+
+# ================================================================ suoni dei tavoli importati (R8C, 05/12/2026)
+## I suoni che uno script di VPX fa partire ai pezzi non sono nel nostro catalogo (`SUONI`): sono file del tavolo
+## (copiati accanto al tavolo, in `suoni/`, da motore/suoni_pezzi.gd). Qui si caricano dal disco una volta sola e si
+## suonano sulle voci degli effetti, con le stesse sicurezze del catalogo: numero massimo di copie per file e intervallo
+## minimo, così un pezzo colpito cento volte non fa una valanga. Il file NON va in loop (è un effetto, non una musica).
+## `guadagno` è lineare, come lo calcola VPX (vedi motore/suoni_pezzi.gd): qui diventa dB.
+const FILE_MAX_COPIE := 4
+const FILE_INTERVALLO := 0.02
+var _suoni_file := {}                 # percorso -> AudioStream (o null se non si legge)
+var _file_ultimo := {}                # percorso -> ultimo istante in cui è partito
+var _file_info := {}                  # AudioStreamPlayer -> percorso
+
+## R8F (05/12/2026): un file audio del tavolo si legge in DUE modi, e vanno bene tutti e due:
+##  1) dal DISCO (`FileAccess`): gioco avviato dalla cartella del tavolo, o file accanto al gioco (byte identici a quelli
+##     del tavolo: nessuna conversione);
+##  2) come RISORSA dentro il PACCHETTO esportato (`res://…`): lì Godot ha IMPORTATO i file audio
+##     (`.godot/imported/<nome>-<hash>.sample` + `<nome>.import`) e il file originale non c'è più, quindi
+##     `FileAccess.file_exists` dice di no mentre `load()` lo trova. Prima (R8C/R8E) il gioco esportato non sentiva
+##     niente: `file_mancanti` li contava tutti.
+## Vale per ogni tavolo e ogni piattaforma (D-029): non c'è un caso speciale per un file.
+func esiste(percorso: String) -> bool:
+	if percorso == "":
+		return false
+	return FileAccess.file_exists(percorso) or ResourceLoader.exists(percorso)
+
+## Apre un file audio comunque sia raggiungibile (`esiste`): prima come file, poi come risorsa importata. null = niente.
+static func _apri_audio(percorso: String) -> AudioStream:
+	if FileAccess.file_exists(percorso):
+		match percorso.get_extension().to_lower():
+			"wav":
+				return AudioStreamWAV.load_from_file(percorso)
+			"mp3":
+				var m := AudioStreamMP3.new()
+				m.data = FileAccess.get_file_as_bytes(percorso)
+				return m
+			"ogg":
+				return AudioStreamOggVorbis.load_from_file(percorso)
+		return null
+	if ResourceLoader.exists(percorso):
+		var r = load(percorso)
+		return r if r is AudioStream else null
+	return null
+
+func _carica_suono(percorso: String) -> AudioStream:
+	if _suoni_file.has(percorso):
+		return _suoni_file[percorso]
+	var s := _apri_audio(percorso)
+	# un EFFETTO non va in ciclo: se la risorsa importata è in ciclo la si copia, così non si tocca quella che
+	# eventualmente suona come musica (le risorse importate sono condivise)
+	if s is AudioStreamMP3 and (s as AudioStreamMP3).loop:
+		s = (s as AudioStreamMP3).duplicate()
+	elif s is AudioStreamOggVorbis and (s as AudioStreamOggVorbis).loop:
+		s = (s as AudioStreamOggVorbis).duplicate()
+	elif s is AudioStreamWAV and (s as AudioStreamWAV).loop_mode != AudioStreamWAV.LOOP_DISABLED:
+		s = (s as AudioStreamWAV).duplicate()
+	if s is AudioStreamMP3:
+		(s as AudioStreamMP3).loop = false
+	elif s is AudioStreamOggVorbis:
+		(s as AudioStreamOggVorbis).loop = false
+	elif s is AudioStreamWAV:
+		(s as AudioStreamWAV).loop_mode = AudioStreamWAV.LOOP_DISABLED
+	_suoni_file[percorso] = s
+	return s
+
+## Fa partire il suono di un tavolo importato. `guadagno` lineare (0…4). true se è partito davvero.
+func suona_file(percorso: String, guadagno := 1.0, tono := 1.0) -> bool:
+	if Engine.is_editor_hint() or Parametri.senza("audio"):
+		return false
+	if percorso == "" or _voci.is_empty():
+		return false
+	var s := _carica_suono(percorso)
+	if s == null:
+		return false
+	var ora := Time.get_ticks_msec() / 1000.0
+	if ora - float(_file_ultimo.get(percorso, -10.0)) < FILE_INTERVALLO:
+		return false
+	var copie := 0
+	for g in _voci:
+		if g.playing and str(_file_info.get(g, "")) == percorso:
+			copie += 1
+	if copie >= FILE_MAX_COPIE:
+		return false
+	var scelto: AudioStreamPlayer = null
+	for g in _voci:
+		if not g.playing:
+			scelto = g
+			break
+	if scelto == null:
+		scelto = _voci[0]                    # tutte occupate: si prende la prima (gli effetti dei pezzi contano più)
+	_file_ultimo[percorso] = ora
+	_file_info[scelto] = percorso
+	_info[scelto] = ["file:" + percorso.get_file(), 2]
+	scelto.bus = "Effetti"
+	scelto.stream = s
+	scelto.volume_db = linear_to_db(clampf(guadagno, 0.0001, 4.0))
+	scelto.pitch_scale = tono
+	scelto.play()
+	return true
 
 # ================================================================ effetti
 func suona(nome: String, volume_extra := 0.0, tono := 1.0) -> void:
@@ -221,6 +315,10 @@ func brano_scelto() -> String:
 		_estrai()
 	return _casuale
 
+## R8E: il brano che l'audio sta suonando adesso ("" = nessuno). Serve alle prove per dire se è partito davvero.
+func in_corso() -> String:
+	return _brano
+
 ## Modalità casuale: una canzone a caso, diversa dall'ultima (se ce n'è più di una).
 func _estrai() -> void:
 	var lista := brani()
@@ -241,7 +339,11 @@ func applica_scelta() -> void:
 	if nome != "":
 		musica(nome)
 
-func musica(nome: String, dissolvenza := 1.2) -> void:
+## `volume_db` = correzione del brano (R8E: il guadagno delle musiche del tavolo importato). Il volume del canale
+## «Musica» del menu resta quello che vale sempre (bus Musica): la correzione si somma a quello.
+var _musica_volume_db := 0.0
+
+func musica(nome: String, dissolvenza := 1.2, volume_db := 0.0) -> void:
 	if Engine.is_editor_hint():
 		return
 	if Parametri.senza("audio"):
@@ -252,6 +354,7 @@ func musica(nome: String, dissolvenza := 1.2) -> void:
 	if nome == "main" and _brano == "attract" and str(Parametri.valore("musica", "scelta", "casuale")) == "casuale":
 		_estrai()
 	_brano = nome
+	_musica_volume_db = float(volume_db)
 	var s := _carica_file("music", brano_scelto() if nome == "main" else nome)
 	var tono := 1.0
 	if s == null:
@@ -274,7 +377,7 @@ func musica(nome: String, dissolvenza := 1.2) -> void:
 		_tono = tono
 		_tw_musica = create_tween()
 		_tw_musica.tween_property(_musica, "pitch_scale", tono, 0.6)
-		_musica.volume_db = 0.0
+		_musica.volume_db = float(_musica_volume_db)
 		_musica_b.stop()
 		return
 	# Una dissolvenza ancora in corso va fermata: altrimenti, a fine corsa, spegnerebbe il lettore che nel
@@ -289,10 +392,10 @@ func musica(nome: String, dissolvenza := 1.2) -> void:
 	_musica.stream = s
 	_musica.pitch_scale = tono
 	_tono = tono
-	_musica.volume_db = -40.0
+	_musica.volume_db = float(_musica_volume_db) - 40.0
 	_musica.play()
 	_tw_musica = create_tween().set_parallel()
-	_tw_musica.tween_property(_musica, "volume_db", 0.0, dissolvenza)
+	_tw_musica.tween_property(_musica, "volume_db", float(_musica_volume_db), dissolvenza)
 	_tw_musica.tween_property(vecchio, "volume_db", -40.0, dissolvenza)
 	_tw_musica.chain().tween_callback(func():
 		if vecchio != _musica:
@@ -305,9 +408,9 @@ func stacco(nome: String) -> void:
 	if _tw_stacco and _tw_stacco.is_valid():
 		_tw_stacco.kill()
 	_tw_stacco = create_tween()
-	_tw_stacco.tween_property(_musica, "volume_db", -12.0, 0.1)
+	_tw_stacco.tween_property(_musica, "volume_db", float(_musica_volume_db) - 12.0, 0.1)
 	_tw_stacco.tween_interval(1.4)
-	_tw_stacco.tween_property(_musica, "volume_db", 0.0, 0.6)
+	_tw_stacco.tween_property(_musica, "volume_db", float(_musica_volume_db), 0.6)
 	suona(nome)
 
 ## Controllo di sicurezza: se il brano richiesto non sta suonando (per qualsiasi motivo), riparte.
@@ -320,7 +423,7 @@ func _process(delta: float) -> void:
 		return
 	_t_controllo = 0.0
 	if _brano != "" and _musica.stream != null and not _musica.playing and not (_tw_musica and _tw_musica.is_running()):
-		_musica.volume_db = 0.0
+		_musica.volume_db = float(_musica_volume_db)
 		_musica.pitch_scale = _tono
 		_musica.play()
 

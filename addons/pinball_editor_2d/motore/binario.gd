@@ -11,7 +11,7 @@ extends RefCounted
 
 var nome := ""
 var punti := PackedVector2Array()
-var altezze := PackedFloat32Array()      # metri grafici
+var altezze := PackedFloat32Array()      # mm sopra il piano del tavolo (METRI_PER_UNITA: il tavolo è in millimetri)
 var lunghezze := PackedFloat32Array()    # distanza cumulata in unità del tavolo
 var lunghezza := 0.0
 var cima := 1                            # indice del punto con l'energia potenziale più alta (la vera cima)

@@ -12,6 +12,7 @@ const CARTELLA_PROGETTI := "res://../progetti"
 var progetto := ProgettoEditor.new()
 var vista: VistaTavolo
 var _pannello: VBoxContainer
+var _sc_pannello: ScrollContainer                                            # R10I3: il pannello di destra, per le foto
 var _libreria: VBoxContainer
 var _stato: Label
 var _mouse: Label
@@ -39,6 +40,9 @@ var pro := false
 var _thread: Thread
 var _ricostruisci_pannello := true
 var _appunti: Array = []                # pezzi copiati (Ctrl+C): [lista, dizionario]
+## R12A: anteprime dello stile del tabellone (scheda Aspetto) e pezzo scelto per spostarlo.
+var _anteprime: Array = []
+var _stile_pezzo := "punti"
 
 ## 0.36: dentro l'editor di Godot (plugin, scheda «Pinball») oppure programma a sé
 func dentro_godot() -> bool:
@@ -111,12 +115,21 @@ func _ready() -> void:
 		_apri_cz()
 	if Parametri.arg("missione") != "":
 		_scegli_missione(Parametri.arg("missione"))
-	if Parametri.arg("scheda") != "" and _schede.has_node(Parametri.arg("scheda")):
-		_schede.current_tab = _schede.get_node(Parametri.arg("scheda")).get_index()
+	_apri_scheda(Parametri.arg("scheda"))
 	if Parametri.argomenti.has("schede_alte") and _schede.get_parent() is SplitContainer:
 		(_schede.get_parent() as SplitContainer).split_offset = -420      # v0.32: foto di prova delle schede in basso
 	if Parametri.arg("foto") != "":
 		_foto.call_deferred(Parametri.arg("foto"))
+
+## v0.36/R10I: apre una scheda per nome dalla riga di comando (`--scheda=missioni`): il nome si confronta senza badare
+## alle maiuscole, così non serve ricordare come è scritto nell'interfaccia («Missioni»).
+func _apri_scheda(nome: String) -> void:
+	if nome == "":
+		return
+	for c in _schede.get_children():
+		if str(c.name).to_lower() == nome.to_lower():
+			_schede.current_tab = c.get_index()
+			return
 
 func _su_apri_diretto(dir: String) -> void:
 	var r := progetto.esegui({"comando": "apri", "cartella": dir})
@@ -140,6 +153,10 @@ func _foto(file: String) -> void:
 	if Parametri.argomenti.has("renderizza"):
 		await _renderizza(false)
 		await get_tree().create_timer(8.0).timeout
+	# R10I: --scorri=battaglie manda in cima la sezione delle battaglie della scheda aperta (serve alle foto di una
+	# sezione che sta sotto il taglio, es. `--scheda=missioni --scorri=battaglie --foto=…`). --scorri=fine va in fondo.
+	if Parametri.arg("scorri") != "":
+		await _scorri_scheda(Parametri.arg("scorri"))
 	# --zoom=K --centro=X,Y (mm): foto ravvicinata di una zona del tavolo
 	if Parametri.arg("zoom") != "":
 		vista.scala = float(Parametri.arg("zoom"))
@@ -149,7 +166,57 @@ func _foto(file: String) -> void:
 	await RenderingServer.frame_post_draw
 	get_viewport().get_texture().get_image().save_png(file)
 	print("FOTO_EDITOR ", file)
+	# R10I: cosa si vede nella foto (scheda aperta, se il pannello delle battaglie è nello schermo, ultimo avviso): così
+	# la foto dice da sé se è quella giusta, senza doverla guardare a occhio.
+	var c_tab: Control = _schede.get_current_tab_control() if _schede else null
+	var y_bat := -1.0
+	var vis_bat := false
+	if _lista_missioni != null:
+		for f in _lista_missioni.get_children():
+			if f is Label and str((f as Label).text).contains("BATTAGLIE"):
+				y_bat = (f as Control).global_position.y
+				vis_bat = (f as Control).is_visible_in_tree() and y_bat >= 0.0 and y_bat < float(get_viewport().get_visible_rect().size.y)
+	var nome_tab := str(c_tab.name) if c_tab != null else "-"
+	if c_tab is ScrollContainer and y_bat >= 0.0:
+		y_bat -= float((c_tab as ScrollContainer).global_position.y)
+		vis_bat = vis_bat and y_bat < float((c_tab as ScrollContainer).size.y)
+	var y_mus := -1.0
+	if _pannello != null and _sc_pannello != null:
+		for f in _pannello.get_children():
+			if f is Label and str((f as Label).text).contains("MUSICHE DEL TAVOLO"):
+				y_mus = (f as Control).global_position.y
+	print("FOTO_EDITOR scheda=%s battaglie_visibili=%s y=%.0f musiche_y=%.0f scorrimento=%.0f stato=«%s»" % [nome_tab,
+		str(vis_bat), y_bat, y_mus, float(_sc_pannello.scroll_vertical) if _sc_pannello != null else -1.0, _stato.text])
 	get_tree().quit()
+
+## R10I: porta la scheda aperta su una sezione (`battaglie` = l'inizio del pannello delle battaglie) o in fondo
+## (`fine`). Serve alle foto di controllo; non cambia niente del tavolo.
+func _scorri_scheda(dove: String) -> void:
+	await get_tree().process_frame
+	if dove == "musiche":
+		# R10I3: la sezione delle musiche sta nel pannello di DESTRA (non in una scheda): si porta quella in cima
+		if _sc_pannello == null or _pannello == null:
+			return
+		for f in _pannello.get_children():
+			if f is Label and str((f as Label).text).contains("MUSICHE DEL TAVOLO"):
+				_sc_pannello.scroll_vertical = int((f as Control).position.y) - 4
+				return
+		_sc_pannello.scroll_vertical = 0
+		return
+	var c: Control = _schede.get_current_tab_control()
+	if not (c is ScrollContainer):
+		return
+	var sc := c as ScrollContainer
+	if dove == "fine":
+		sc.scroll_vertical = 1000000
+		return
+	var dentro: Control = sc.get_child(0) if sc.get_child_count() > 0 else null
+	if dentro == null:
+		return
+	for f in dentro.get_children():
+		if f is Label and str((f as Label).text).contains("BATTAGLIE"):
+			sc.scroll_vertical = int((f as Control).position.y) - 4
+			return
 
 ## Cartella dei tavoli: dentro un progetto Godot (plugin) è res://pinball_tavoli/ del progetto (si può cambiare con
 ## l'impostazione «pinball_editor_2d/cartella_tavoli»); come programma a sé è «progetti/» accanto al progetto.
@@ -384,6 +451,7 @@ func _costruisci() -> void:
 	dx.custom_minimum_size = Vector2(330, 0)
 	dx.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED     # v0.21: testi a capo, niente righe tagliate
 	mezzo.add_child(dx)
+	_sc_pannello = dx
 	_pannello = VBoxContainer.new()
 	_pannello.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	dx.add_child(_pannello)
@@ -803,6 +871,23 @@ func _pannello_menu() -> void:
 		ob_f.item_selected.connect(func(i): _menu_cmd({"comando": "tabellone", "taglio": fasce[i][0]}, true))
 		_pannello.add_child(ob_f)
 		_bottone(_pannello, "Togli l'immagine (tabellone predefinito)", func(): _menu_cmd({"comando": "tabellone", "togli_immagine": true}, true), "")
+	# R12A (09/12/2026): STILI (bozze) del tabellone da un elenco, con anteprima e modifiche sopra lo stile scelto
+	_pannello.add_child(HSeparator.new())
+	_titolo_pannello("STILE DEL TABELLONE")
+	_etichetta("Bozze pronte: scegline una e poi cambia solo quello che vuoi (colori, font, grandezza dei punti, posizione dei pezzi, effetto). «Di oggi» = il tabellone di sempre.")
+	var ob_st := OptionButton.new()
+	ob_st.add_item("Il tabellone di oggi (nessuno stile)")
+	var nomi_stile: Array = TabelloneStili.nomi()
+	var stile_ora := TabelloneStili.stile_di(progetto.desc)
+	for i in nomi_stile.size():
+		ob_st.add_item(TabelloneStili.nome_esteso(str(nomi_stile[i])))
+		if stile_ora == str(nomi_stile[i]):
+			ob_st.select(i + 1)
+	ob_st.item_selected.connect(func(i):
+		_menu_cmd({"comando": "tabellone", "stile": "" if i == 0 else str(nomi_stile[i - 1])}, true))
+	_pannello.add_child(ob_st)
+	if stile_ora != "":
+		_stile_tab_comandi(stile_ora)
 	_pannello.add_child(HSeparator.new())
 	_titolo_pannello("FONT (menu e tabellone)")
 	var nomi_font: Array = ProgettoEditor.FONT_PRONTI.keys()
@@ -857,6 +942,142 @@ func _pannello_menu() -> void:
 	_bottone(_pannello, "+ Aggiungi una pagina (es. «Come si gioca», «Storia»)", func(): _menu_cmd({"comando": "pagina_menu", "azione": "aggiungi", "titolo": "Storia", "testo": ""}, true), "Un pulsante in più nel menu, sotto INFORMAZIONI")
 	_pannello.add_child(HSeparator.new())
 	_bottone(_pannello, "Chiudi", func(): _apri_menu(false), "Torna alle proprietà del tavolo")
+
+## R12A: l'anteprima (e le modifiche) dello stile del tabellone scelto. Le anteprime si ridisegnano solo quando cambia
+## qualcosa, non a ogni fotogramma (stessa regola del gioco: gli effetti delle cifre sono immagini pronte).
+func _stile_tab_modifica(campo: String, valore) -> void:
+	var r := progetto.esegui({"comando": "tabellone", "modifica": campo, "valore": valore})
+	if not bool(r.get("ok", false)):
+		_avviso(str(r.get("messaggio", "Modifica del tabellone rifiutata")))
+		_ricostruisci_pannello = true
+		_aggiorna_pannello.call_deferred()
+		return
+	_avviso(str(r.get("messaggio", "")))
+	_aggiorna_anteprime()
+
+func _aggiorna_anteprime() -> void:
+	var st := TabelloneStili.per_tavolo(progetto.desc)
+	for a in _anteprime:
+		if is_instance_valid(a):
+			a.imposta(st, progetto.desc, str(a.modo))
+
+func _nuova_anteprima(st: Dictionary, modo: String, testo: String) -> void:
+	_etichetta(testo)
+	var a := TabelloneStili.Anteprima.new()
+	a.custom_minimum_size = Vector2(320, 70)
+	a.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	a.tooltip_text = "Com'è il tabellone in gioco (%s)" % ("in partita" if modo == "partita" else "con un messaggio")
+	a.imposta(st, progetto.desc, modo)
+	_pannello.add_child(a)
+	_anteprime.append(a)
+
+func _stile_tab_comandi(nome: String) -> void:
+	var st := TabelloneStili.per_tavolo(progetto.desc)
+	if st.is_empty():
+		return
+	_anteprime = []
+	_nuova_anteprima(st, "partita", "Anteprima in partita (punti di esempio):")
+	_nuova_anteprima(st, "messaggio", "Anteprima con un messaggio:")
+	_etichetta("%s: %s" % [TabelloneStili.nome_esteso(nome), TabelloneStili.testo_stile(nome)])
+	# colori dello stile (si applicano quando chiudi la tavolozza: un solo «annulla» per colore)
+	for voce in [["fondo", "Sfondo"], ["punti", "Punti (le cifre)"], ["testo", "Testo (pallina, record, missioni)"],
+			["messaggi", "Messaggi"], ["cornice", "Cornice"]]:
+		_etichetta("Colore: " + str(voce[1]))
+		var riga := HBoxContainer.new()
+		_pannello.add_child(riga)
+		var cp := ColorPickerButton.new()
+		cp.color = st["colori"][voce[0]]
+		cp.edit_alpha = false
+		cp.custom_minimum_size = Vector2(120, 28)
+		var campo_col := "colori." + str(voce[0])
+		_al_chiudere(cp, func(c: Color): _stile_tab_modifica(campo_col, c))
+		riga.add_child(cp)
+	# font dei pezzi
+	var nomi_font: Array = ProgettoEditor.FONT_PRONTI.keys()
+	if progetto.desc.get("font_file") is Dictionary:
+		nomi_font.append_array(progetto.desc["font_file"].keys())
+	for voce in [["punti", "Font dei punti"], ["testo", "Font del testo"], ["messaggi", "Font dei messaggi"]]:
+		_etichetta(str(voce[1]))
+		var ob := OptionButton.new()
+		for i in nomi_font.size():
+			ob.add_item(str(ProgettoEditor.FONT_PRONTI.get(nomi_font[i], "Importato: " + str(nomi_font[i]))))
+			if str(st["font"].get(voce[0], "")) == str(nomi_font[i]):
+				ob.select(i)
+		var campo_f := "font." + str(voce[0])
+		ob.item_selected.connect(func(i): _stile_tab_modifica(campo_f, str(nomi_font[i])))
+		_pannello.add_child(ob)
+	# grandezza delle cifre del punteggio
+	_etichetta("Grandezza dei punti")
+	var sl_g := HSlider.new()
+	sl_g.min_value = 24.0
+	sl_g.max_value = 90.0
+	sl_g.step = 2.0
+	sl_g.value = float(st["pezzi"]["punti"]["corpo"])
+	sl_g.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	sl_g.tooltip_text = "Quanto sono grandi le cifre del punteggio (px su un tabellone largo 720)"
+	sl_g.drag_ended.connect(func(cambiato):
+		if cambiato:
+			_stile_tab_modifica("pezzi.punti.corpo", int(sl_g.value)))
+	_pannello.add_child(sl_g)
+	# effetto delle cifre
+	_etichetta("Effetto dei punti")
+	var ob_e := OptionButton.new()
+	var testi_eff := ["Nessuno (le cifre del font)", "Punti (matrice di dischetti)",
+		"Segmenti (barre, come i vecchi tabelloni)", "Alone (dischetti con la luce intorno)"]
+	for i in TabelloneStili.EFFETTI.size():
+		ob_e.add_item(testi_eff[i])
+		if str(st["effetto"]) == str(TabelloneStili.EFFETTI[i]):
+			ob_e.select(i)
+	ob_e.item_selected.connect(func(i): _stile_tab_modifica("effetto", str(TabelloneStili.EFFETTI[i])))
+	_pannello.add_child(ob_e)
+	# posizione dei pezzi
+	_etichetta("Posizione dei pezzi del tabellone")
+	var ob_p := OptionButton.new()
+	var chiavi_p: Array = TabelloneStili.PEZZI_DESCRITTI
+	for i in chiavi_p.size():
+		ob_p.add_item(str(chiavi_p[i][1]))
+		if _stile_pezzo == str(chiavi_p[i][0]):
+			ob_p.select(i)
+	ob_p.item_selected.connect(func(i):
+		_stile_pezzo = str(chiavi_p[i][0])
+		_ricostruisci_pannello = true
+		_aggiorna_pannello.call_deferred())
+	_pannello.add_child(ob_p)
+	var pz: Dictionary = st["pezzi"].get(_stile_pezzo, {})
+	for asse in [["x", -80.0, 760.0, "orizzontale"], ["y", -40.0, 200.0, "verticale"]]:
+		var nome_asse := str(asse[3])
+		var l := Label.new()
+		l.text = "Posizione %s: %d" % [nome_asse, int(Vector2(pz.get("pos", Vector2.ZERO))[str(asse[0])])]
+		_pannello.add_child(l)
+		var slp := HSlider.new()
+		slp.min_value = float(asse[1])
+		slp.max_value = float(asse[2])
+		slp.step = 2.0
+		slp.value = float(Vector2(pz.get("pos", Vector2.ZERO))[str(asse[0])])
+		slp.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		var campo_p := "pezzi.%s.%s" % [_stile_pezzo, str(asse[0])]
+		slp.value_changed.connect(func(v): l.text = "Posizione %s: %d" % [nome_asse, int(v)])
+		slp.drag_ended.connect(func(cambiato):
+			if cambiato:
+				_stile_tab_modifica(campo_p, int(slp.value)))
+		_pannello.add_child(slp)
+	# cornice
+	_etichetta("Spessore della cornice")
+	var sl_c := HSlider.new()
+	sl_c.min_value = 0.0
+	sl_c.max_value = 14.0
+	sl_c.step = 1.0
+	sl_c.value = float(st["cornice"]["spessore"])
+	sl_c.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	sl_c.drag_ended.connect(func(cambiato):
+		if cambiato:
+			_stile_tab_modifica("cornice.spessore", int(sl_c.value)))
+	_pannello.add_child(sl_c)
+	var modifiche := TabelloneStili.modifiche_di(progetto.desc)
+	_etichetta("Modifiche sopra lo stile: %d" % modifiche.size())
+	_bottone(_pannello, "Torna allo stile originale", func():
+		_menu_cmd({"comando": "tabellone", "stile_originale": true}, true),
+		"Toglie tutte le modifiche e rimette lo stile scelto com'è")
 
 # ================================================================ REGIA: luci che seguono il gioco e suoni (v0.11)
 ## 0.37 (01/12, catalogo B2): la stessa sezione serve anche alle immagini sul piano (pre = "mostra_"): l'immagine si
@@ -1048,6 +1269,59 @@ func _aggiorna_regia() -> void:
 		riga.add_child(ob_c)
 		ob_e.item_selected.connect(func(i): _avviso(progetto.esegui({"comando": "luce_evento", "evento": evento, "effetto": k_e[i], "colore": k_c[ob_c.selected]})["messaggio"]))
 		ob_c.item_selected.connect(func(i): _avviso(progetto.esegui({"comando": "luce_evento", "evento": evento, "effetto": k_e[ob_e.selected], "colore": k_c[i]})["messaggio"]))
+	_sezione_sequenze()
+
+## R8H (06/12): SEQUENZE DI LUCI DEL TAVOLO ORIGINALE (desc["sequenze_luci"], lette da editor/sequenze_script_vpx.gd,
+## animate da grafica/sequenze_luci.gd). Sola lettura: nome, momento in cui partono, luci agganciate e nomi non trovati,
+## animazioni; per ognuna il tasto «Togli» (annullabile).
+func _sezione_sequenze() -> void:
+	var lista := SequenzeScriptVPX.sequenze(progetto.desc)
+	if lista.is_empty():
+		return
+	var t := Label.new()
+	t.text = "\nSEQUENZE DI LUCI DEL TAVOLO ORIGINALE (il gioco le anima: attesa in sala, tilt, effetti delle regole)"
+	_lista_regia.add_child(t)
+	var c := SequenzeScriptVPX.conta(progetto.desc)
+	var tr := Label.new()
+	tr.text = "%d sequenze · %d luci agganciate · %d nomi non nel tavolo · %d chiamate dello script" % [
+		int(c["sequenze"]), int(c["luci"]), int(c["non_trovate"]), int(c["chiamate"])]
+	tr.autowrap_mode = TextServer.AUTOWRAP_WORD
+	_lista_regia.add_child(tr)
+	for q in lista:
+		if not q is Dictionary:
+			continue
+		var riga := HBoxContainer.new()
+		_lista_regia.add_child(riga)
+		var e := Label.new()
+		var ani := SequenzeScriptVPX.animazioni(q)
+		var mancanti: Array = q.get("non_trovate", []) if q.get("non_trovate") is Array else []
+		var momenti: Array = q.get("momenti", []) if q.get("momenti") is Array else []
+		e.text = "«%s» · %s · %d luci agganciate%s · %s · ogni %d ms" % [str(q.get("nome", "")),
+			", ".join(momenti.map(func(m): return str(m))) if not momenti.is_empty() else "momento non certo",
+			SequenzeScriptVPX.luci_di(q),
+			"" if mancanti.is_empty() else (", %d nomi non nel tavolo (%s)" % [mancanti.size(), ", ".join(mancanti.map(func(n): return str(n)))]),
+			", ".join(ani) if not ani.is_empty() else "nessuna animazione (solo StopPlay)", int(q.get("intervallo", 25))]
+		e.autowrap_mode = TextServer.AUTOWRAP_WORD
+		e.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		riga.add_child(e)
+		# R10E (07/12): GLI EFFETTI DELLE REGOLE agganciati a questa sequenza, in sola lettura: per ognuno si legge a
+		# QUALE evento di gioco parte (colpo su un pezzo, banco completato, jackpot, multiball, bonus…).
+		for ef in SequenzeScriptVPX.effetti_di(q):
+			var le := Label.new()
+			var chi := ""
+			if str(ef.get("routine", "")) != "":
+				chi = " — chiamata «%s %d» in «%s»" % [str(ef.get("routine", "")), int(ef.get("caso", 0)), str(ef.get("sub", ""))]
+			elif str(ef.get("sub", "")) != "":
+				chi = " — scritta in «%s»" % str(ef.get("sub", ""))
+			le.text = "      · «%s» (coda %d, ripeti %d, pausa %d, ogni %d ms) → %s%s" % [str(ef.get("nome", "")),
+				int(ef.get("coda", 0)), int(ef.get("ripeti", 1)), int(ef.get("pausa", 0)), int(ef.get("intervallo", 0)),
+				", ".join(SequenzeScriptVPX.etichette_eventi(ef)), chi]
+			le.autowrap_mode = TextServer.AUTOWRAP_WORD
+			_lista_regia.add_child(le)
+		var nome_q := str(q.get("nome", ""))
+		_bottone(riga, "Togli", func():
+			_avviso(progetto.esegui({"comando": "sequenza_luci", "azione": "togli", "nome": nome_q})["messaggio"])
+			_aggiorna_regia.call_deferred(), "Toglie questa sequenza dal tavolo (annullabile: le sue luci tornano alle regole)")
 
 # ================================================================ SPETTACOLI DI LUCE e ATTESA (v0.17)
 ## Nomi degli spettacoli usabili: quelli del tavolo, poi quelli pronti non ancora copiati.
@@ -1323,7 +1597,7 @@ func _aggiorna_missioni() -> void:
 		var et := Label.new()
 		var fasi: Array = m.get("fasi", [])
 		var descr := Mattoncini.descrivi_fase(fasi[0]) if not fasi.is_empty() else "nessuna fase"
-		et.text = "%d. %s — %s%s%s" % [i + 1, m.get("nome", mid), descr, (" (+%d fasi)" % (fasi.size() - 1)) if fasi.size() > 1 else "", ("  ·  %d s" % int(m["tempo"])) if float(m.get("tempo", 0)) > 0 else ""]
+		et.text = "%d. %s — %s%s%s%s" % [i + 1, m.get("nome", mid), descr, (" (+%d fasi)" % (fasi.size() - 1)) if fasi.size() > 1 else "", ("  ·  %d s" % int(m["tempo"])) if float(m.get("tempo", 0)) > 0 else "", ("  ·  " + str(m["origine"])) if str(m.get("origine", "")) != "" else ""]
 		et.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		et.clip_text = true
 		if mid == _missione_scelta:
@@ -1333,8 +1607,111 @@ func _aggiorna_missioni() -> void:
 		_bottone(riga, "↑", func(): _comando_missione({"comando": "missione_sposta", "id": mid, "di": -1}), "Prima")
 		_bottone(riga, "↓", func(): _comando_missione({"comando": "missione_sposta", "id": mid, "di": 1}), "Dopo")
 		_bottone(riga, "✖", func(): _togli_missione(mid), "Togli la missione")
+	_sezione_battaglie()
 	_sezione_segreti()
 	_sezione_classifica()
+
+## R10H (07/12/2026): LE BATTAGLIE DEL TAVOLO (sola lettura). Sono la modalità letta dallo script del tavolo importato:
+## non si modificano da qui (sono lo script del tavolo), ma si vedono tutte: nome, cosa chiedono, quali pezzi le fanno
+## avanzare, la luce di stato e come si avviano. Una battaglia senza obiettivo scritto lo dice (non si gioca).
+func _sezione_battaglie() -> void:
+	var mo = progetto.desc.get("modalita_tavolo")
+	if not mo is Dictionary or (mo as Dictionary).is_empty():
+		return
+	_lista_missioni.add_child(HSeparator.new())
+	var t := Label.new()
+	t.text = "🏆 BATTAGLIE DEL TAVOLO – lette dallo script: si giocano ma non si modificano da qui"
+	t.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	t.add_theme_color_override("font_color", Color(1, 0.85, 0.4))
+	_lista_missioni.add_child(t)
+	var st: Dictionary = mo.get("stato", {}) if mo.get("stato") is Dictionary else {}
+	var av: Dictionary = mo.get("avvio", {}) if mo.get("avvio") is Dictionary else {}
+	var wizard: Array = mo.get("wizard", []) if mo.get("wizard") is Array else []
+	var riga0 := "%d battaglie%s" % [int(mo.get("battaglie_normali", 0)),
+		(" + %d wizard (dopo %s vinte)" % [wizard.size(), ", ".join(wizard.map(func(w): return str(int(w.get("dopo_vittorie", 0)))))]) if not wizard.is_empty() else ""]
+	riga0 += " · stato in %s (pronta=%d, vinta=%d)" % [str(st.get("variabile", "")),
+		int((st.get("valori", {}) as Dictionary).get("pronta", 0)), int((st.get("valori", {}) as Dictionary).get("vinta", 0))]
+	if bool(mo.get("scelta_caso", false)):
+		riga0 += " · la battaglia si sceglie A CASO fra quelle non vinte"
+	var pezzi_avvio: Array = (av.get("pezzi", []) as Array).map(func(p): return str(p.get("id", "")))
+	if not pezzi_avvio.is_empty():
+		riga0 += " · parte dalla buca «%s» dopo %d ms" % [", ".join(pezzi_avvio), int(av.get("ritardo_ms", 0))]
+	var bs: Dictionary = mo.get("ball_save", {}) if mo.get("ball_save") is Dictionary else {}
+	if int(bs.get("secondi", 0)) > 0:
+		riga0 += " · salva-pallina %d s all'avvio" % int(bs["secondi"])
+	var l0 := Label.new()
+	l0.text = riga0
+	l0.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_lista_missioni.add_child(l0)
+	for b in (mo.get("battaglie", []) as Array):
+		if not b is Dictionary:
+			continue
+		var r := Label.new()
+		r.text = "%2d. %s %s — %s · pezzi: %s · luce di stato: %s · musica: %s" % [int(b.get("n", 0)),
+			"WIZARD" if bool(b.get("wizard", false)) else "", str(b.get("nome", "")).to_upper(), _testo_battaglia(b),
+			", ".join((b.get("pezzi", []) as Array).map(func(p): return str(p.get("id", "")))) if not (b.get("pezzi", []) as Array).is_empty() else "nessuno",
+			", ".join((b.get("luci_stato", []) as Array)) if not (b.get("luci_stato", []) as Array).is_empty() else "nessuna",
+			# R10I: la musica della battaglia, letta dallo script (sola lettura: sono dati del tavolo importato)
+			MusichePezzi.etichetta_battaglia(progetto.desc, int(b.get("n", 0))) if MusichePezzi.etichetta_battaglia(progetto.desc, int(b.get("n", 0))) != "" else "nessuna letta"]
+		r.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		r.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		_lista_missioni.add_child(r)
+	if not (mo.get("luci_senza_id", []) as Array).is_empty():
+		var ls := Label.new()
+		ls.text = "Luci senza inserto in questo tavolo: " + "; ".join((mo.get("luci_senza_id", []) as Array).map(func(x): return str(x)))
+		ls.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		ls.add_theme_color_override("font_color", Color(1, 0.7, 0.3))
+		_lista_missioni.add_child(ls)
+
+## R10I3: cosa succede DAVVERO con le musiche del tavolo: partita/fine e le «modalità» (i brani delle battaglie, che
+## ora suonano). Se un tavolo ha modalità che non si sono potute agganciare, si dice quello (col motivo del lettore).
+func _testo_musiche_tavolo() -> String:
+	var partita := "durante la partita suona il brano «partita» e a fine partita il brano «fine»" \
+		if not MusichePezzi.per_momento(progetto.desc, "partita").is_empty() \
+		else "nessun brano «partita» riconosciuto: il gioco usa la musica nostra"
+	if MusichePezzi.insiemi_battaglie(progetto.desc) > 0:
+		return partita + "; i brani «modalità» suonano durante le battaglie: per ognuna parte uno a caso dell'insieme letto dallo script, e alla vittoria o a fine pallina torna il brano «partita»"
+	var non_agganciate: Array = MusichePezzi.modalita(progetto.desc).get("non_agganciate", [])
+	if not non_agganciate.is_empty():
+		return partita + "; le «modalità» si salvano ma NON sono agganciate: " + str(non_agganciate[0]).replace("MODALITA musica non agganciata: ", "")
+	return partita
+
+## Cosa chiede una battaglia, in parole: «colpisci gli spinner 100 volte», «spegni le 7 luci obiettivo», «nessun obiettivo
+## scritto nello script (non si gioca)». Il testo letto dallo script resta accanto, fra virgolette.
+func _testo_battaglia(b: Dictionary) -> String:
+	var scritto := str(b.get("obiettivo", ""))
+	var fatto := ""
+	match str(b.get("tipo", "nessuna")):
+		"contatore":
+			var pezzi: Array = []
+			for p in (b.get("pezzi", []) as Array):
+				if p is Dictionary and not str(p.get("id", "")) in pezzi:
+					pezzi.append(str(p.get("id", "")))
+			fatto = "colpisci %s ×%d" % [", ".join(pezzi) if not pezzi.is_empty() else "(nessun pezzo letto)", int(b.get("soglia", 0))]
+		"luci":
+			# R10H2: ogni pezzo spegne la SUA luce (il legame è letto dallo script) e dà i punti del caso
+			var con_luce: Array = []
+			for p in (b.get("pezzi", []) as Array):
+				if p is Dictionary and (p.get("luci", []) as Array).size() > 0:
+					con_luce.append("%s→%s" % [str(p.get("id", "")), ",".join((p["luci"] as Array))])
+			fatto = "spegni le %d luci obiettivo (%s) con i loro pezzi%s" % [(b.get("luci_obiettivo", []) as Array).size(),
+				", ".join((b.get("luci_obiettivo", []) as Array)),
+				(": " + ", ".join(con_luce)) if not con_luce.is_empty() else " (il legame pezzo→luce non è nello script)"]
+		_:
+			fatto = "nessun obiettivo scritto: non si sceglie (dichiarata)"
+	var az: Dictionary = b.get("azioni", {}) if b.get("azioni") is Dictionary else {}
+	if not az.is_empty():
+		var fatte: Array = []
+		if int(az.get("multiball", 0)) > 0:
+			fatte.append("multiball %d palline" % int(az["multiball"]))
+		if bool(az.get("jackpot", false)):
+			fatte.append("jackpot")
+		fatto += " · " + ", ".join(fatte)
+	if bool(b.get("wizard", false)):
+		fatto += " · dopo %d vinte" % int(b.get("dopo_vittorie", 0))
+		if bool(b.get("azzera_vittorie", false)):
+			fatto += ", alla fine azzera battaglie e vinte"
+	return fatto if scritto == "" else "%s (\"%s\")" % [fatto, scritto]
 
 func _sezione_segreti() -> void:
 	_lista_missioni.add_child(HSeparator.new())
@@ -1481,6 +1858,9 @@ func _pannello_missione() -> void:
 	var i := progetto.indice_missione(_missione_scelta)
 	var m: Dictionary = progetto.desc["missioni"][i]
 	_titolo_pannello("MISSIONE %d" % (i + 1))
+	# R9D (06/12): le missioni nate dai BANCHI di un tavolo importato dicono da dove vengono (e da quale Sub dello script)
+	if str(m.get("origine", "")) != "":
+		_etichetta("Origine: %s%s" % [str(m["origine"]), (" (Sub «%s»)" % str(m["origine_sub"])) if str(m.get("origine_sub", "")) != "" else ""])
 	_campo_testo("Nome (sul tabellone)", str(m.get("nome", "")), func(v): _mi("nome", v); _aggiorna_missioni())
 	if str(progetto.desc.get("lingua", "it")) == "en":
 		_campo_testo("Nome in inglese", str(m.get("nome_en", "")), func(v): _mi("nome_en", v))
@@ -1597,6 +1977,13 @@ func _pannello_missione() -> void:
 	_num_m("Bonus: moltiplicatore in più", "premio.bonus_x", float(pr.get("bonus_x", 0)), 0, 10, 1)
 	_num_m("Salva-pallina (secondi)", "premio.salva_pallina", float(pr.get("salva_pallina", 0)), 0, 120, 1, false)
 	_num_m("Multiball: palline in più", "premio.multiball", float(pr.get("multiball", 0)), 0, 5, 1)
+	# R9D (06/12): i contatori del bonus di fine pallina che il premio ALZA (mattoncino «alza contatore del bonus»):
+	# sono quelli delle voci lette dallo script del tavolo (desc["bonus_tavolo"], R9B).
+	var bc: Array = pr.get("bonus_contatori", []) if pr.get("bonus_contatori") is Array else []
+	for k in bc.size():
+		var c: Dictionary = bc[k] if bc[k] is Dictionary else {}
+		_num_m("Alza il contatore del bonus «%s» di" % str(c.get("contatore", "")), "premio.bonus_contatori.%d.quanto" % k,
+			float(c.get("quanto", 1)), 0, 100, 1)
 	_azioni_pezzi("premio", pr)
 	if progetto.desc.get("collezione") is Dictionary:
 		_spunta_m("Cattura un oggetto della collezione", "premio.cattura", bool(pr.get("cattura", false)))
@@ -1838,6 +2225,13 @@ func _aggiorna_pannello() -> void:
 				continue
 		var v = e.get(f["k"], s.get("nuovo", {}).get(f["k"], e.get(str(f.get("pred_da", "")), f.get("pred"))))
 		_campo(f, v)
+	if chiave == "buche":
+		_pannello_ritorno(id, e)
+	_pannello_script(id, chiave, e)      # R11A: cosa comanda lo script di questo pezzo (sola lettura)
+	if chiave == "sensori":
+		_pannello_sensore_quota(e)
+	_pannello_suono(id)
+	_pannello_punti(id)
 	if chiave in PittorePezzi.TIPI or chiave in ["decorazioni", "rampe"]:
 		_sezione_immagine(id, chiave, e)
 	if chiave in ["muri", "piani"]:
@@ -2230,6 +2624,174 @@ func _pannello_tavolo() -> void:
 	_campo_testo("Nome del tavolo", str(progetto.desc.get("titolo", "")).capitalize(), func(v):
 		_avviso(progetto.esegui({"comando": "imposta_tavolo", "campo": "titolo", "valore": v})["messaggio"]))
 	_bottone(_pannello, "🎨 MENU E TABELLONE: colori, font, altezza tabellone, pagine…", func(): _apri_menu(true), "Il menu che si apre nel gioco con ☰: predefinito = quello di oggi")
+	# R8A (03/12): DATI D'AUTORE del tavolo importato da Visual Pinball X. Sola lettura: sono i dati dell'autore
+	# originale (non si riscrivono), e servono a dare il merito in modo corretto. Stessa frase dei crediti del gioco.
+	if progetto.desc.get("attribuzione") is Dictionary and not progetto.desc["attribuzione"].is_empty():
+		var at: Dictionary = progetto.desc["attribuzione"]
+		_pannello.add_child(HSeparator.new())
+		_titolo_pannello("TAVOLO ORIGINALE (chi l'ha fatto)")
+		_etichetta(str(at.get("riga", "")))
+		for r in [["Nome del tavolo", "nome"], ["Autore/i", "autori"], ["Versione", "versione"], ["Data di uscita", "data"],
+				["E-mail", "email"], ["Sito", "sito"], ["File d'origine", "file"], ["Salvato in VPX il", "salvato"]]:
+			if str(at.get(r[1], "")).strip_edges() != "":
+				_etichetta("%s: %s" % [r[0], str(at[r[1]])])
+		# R8G: descrizione, regole, note e blurb sono testi lunghi scritti dall'autore: si leggono in un riquadro sola
+		# lettura che scorre (si può anche copiare il testo), mai tagliati a metà.
+		for r in [["Descrizione", "descrizione"], ["Regole", "regole"], ["Note", "note"], ["Blurb", "blurb"]]:
+			var testo_at := str(at.get(r[1], "")).strip_edges()
+			if testo_at == "":
+				continue
+			_etichetta("%s (scritto dall'autore del tavolo, sola lettura)" % r[0])
+			var te := TextEdit.new()
+			te.text = testo_at
+			te.editable = false
+			te.wrap_mode = TextEdit.LINE_WRAPPING_BOUNDARY
+			te.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			# alto quanto serve al testo, ma non oltre ~9 righe: da lì in poi si scorre dentro il riquadro
+			te.custom_minimum_size = Vector2(0, clampf(18.0 * float(testo_at.count("\n") + 2), 54.0, 170.0))
+			_pannello.add_child(te)
+		_etichetta("Dati dell'autore del tavolo originale: si vedono qui e nei crediti del gioco.")
+	# R8E (05/12): MUSICHE DEL TAVOLO ORIGINALE importate dallo script di VPX (desc["musiche"]). Sola lettura: elenco con
+	# il momento e il peso in MB, e per ogni brano il comando per toglierlo dal tavolo.
+	var nmus := MusichePezzi.brani(progetto.desc)
+	if not nmus.is_empty():
+		_pannello.add_child(HSeparator.new())
+		_titolo_pannello("MUSICHE DEL TAVOLO ORIGINALE")
+		_etichetta("Brani che lo script del tavolo faceva suonare in ciclo: %s." % _testo_musiche_tavolo())
+		for b in nmus:
+			if not b is Dictionary:
+				continue
+			var peso := MusichePezzi.peso_brano(progetto.desc, progetto.cartella, str(b.get("file", "")))
+			var riga_m := HBoxContainer.new()
+			_pannello.add_child(riga_m)
+			var et_m := Label.new()
+			var quanto := ""
+			if float(peso["mb"]) >= 0.0:
+				# R10I3: se la copia accanto al tavolo non c'è, il numero è quello dell'ORIGINALE del pack: lo si dice
+				quanto = " (%.1f MB%s)" % [float(peso["mb"]), "" if str(peso["dove"]) == "gioco" else " dell'originale: la copia accanto al tavolo non c'è"]
+			et_m.text = "%s · %s%s\nSub «%s»%s" % [str(b.get("momento", "sconosciuto")), str(b.get("file", "")), quanto,
+				str(b.get("da", "")), " · scelto a caso dallo script" if bool(b.get("caso", false)) else ""]
+			et_m.autowrap_mode = TextServer.AUTOWRAP_WORD
+			et_m.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			riga_m.add_child(et_m)
+			var nome_brano := str(b.get("file", ""))
+			var momento_brano := str(b.get("momento", ""))
+			_bottone(riga_m, "Togli", func():
+				_avviso(progetto.esegui({"comando": "musica_tavolo", "azione": "togli", "file": nome_brano, "momento": momento_brano})["messaggio"])
+				_ricostruisci_pannello = true
+				_aggiorna_pannello.call_deferred(), "Questo brano non fa più parte del tavolo (il file copiato resta in suoni/)")
+	# R9B (06/12): BONUS DI FINE PALLINA DEL TAVOLO ORIGINALE (desc["bonus_tavolo"]). Sola lettura: le voci lette dallo
+	# script di VPX con il pezzo/evento che alza ogni contatore, e il moltiplicatore; il bottone toglie il bonus del tavolo.
+	var nb: Dictionary = progetto.desc.get("bonus_tavolo", {}) if progetto.desc.get("bonus_tavolo") is Dictionary else {}
+	if not nb.is_empty():
+		_pannello.add_child(HSeparator.new())
+		_titolo_pannello("BONUS DI FINE PALLINA DEL TAVOLO ORIGINALE")
+		_etichetta("Queste voci vengono dallo script del tavolo importato da VPX: al posto del nostro bonus (bumper, bersagli, rampe). I contatori li alzano gli eventi dei pezzi qui indicati.")
+		for v in (nb.get("voci", []) as Array):
+			if not v is Dictionary:
+				continue
+			var pezzi: Array = []
+			for p in (v.get("pezzi", []) as Array):
+				if p is Dictionary:
+					pezzi.append("%s/%s%s%s" % [str(p.get("id", "")), str(p.get("evento", "")),
+						(" +%d" % int(p.get("quanto", 1))) if int(p.get("quanto", 1)) != 1 else "",
+						" (dipende da una condizione)" if bool(p.get("condizionato", false)) else ""])
+			_campo({"k": "bonus_" + str(v.get("contatore", "")), "nome": str(v.get("nome", v.get("contatore", ""))), "tipo": "info"},
+				"%d punti per %s · alzato da: %s" % [int(v.get("valore", 0)), str(v.get("contatore", "")),
+				", ".join(pezzi) if not pezzi.is_empty() else "nessun pezzo del tavolo"])
+			for na in (v.get("non_agganciati", []) as Array):
+				if na is Dictionary:
+					_etichetta("Non agganciato: %s (%s)" % [str(na.get("sub", "")), str(na.get("perche", ""))])
+		var mb: Dictionary = nb.get("moltiplicatore", {}) if nb.get("moltiplicatore") is Dictionary else {}
+		if not mb.is_empty():
+			var da_b: Array = []
+			for d in (mb.get("da", []) as Array):
+				if d is Dictionary:
+					da_b.append("%s (+%d, da %d pezzi)" % [str(d.get("sub", "")), int(d.get("quanto", 1)),
+						(d.get("pezzi", []) as Array).size()])
+			_campo({"k": "bonus_moltiplicatore", "nome": "Moltiplicatore", "tipo": "info"},
+				"%s: si parte da ×%d%s%s" % [str(mb.get("nome", "")), int(mb.get("iniziale", 0)),
+				(" fino a ×%d" % int(mb.get("massimo", 0))) if int(mb.get("massimo", 0)) > 0 else "",
+				(" · lo alza " + ", ".join(da_b)) if not da_b.is_empty() else " · nessuno lo alza nello script"])
+		if not bool(nb.get("in_tilt", false)):
+			_etichetta("In tilt il bonus non si dà, come nello script del tavolo.")
+		_bottone(_pannello, "Togli il bonus del tavolo", func():
+			_avviso(progetto.esegui({"comando": "bonus_tavolo", "azione": "togli"})["messaggio"])
+			_ricostruisci_pannello = true
+			_aggiorna_pannello.call_deferred(), "Al posto suo tornano le nostre voci del bonus")
+	# R9E5 (06/12): SALVA-PALLINA, TIRO ABILITÀ E PALLINA EXTRA DEL TAVOLO ORIGINALE (desc["regole_vpx"]). Sola lettura: le
+	# regole lette dallo script di VPX, col bottone che ne toglie una (allora per quella regola valgono le nostre).
+	var nrg: Dictionary = progetto.desc.get("regole_vpx", {}) if progetto.desc.get("regole_vpx") is Dictionary else {}
+	if not nrg.is_empty():
+		_pannello.add_child(HSeparator.new())
+		_titolo_pannello("SALVA-PALLINA, TIRO ABILITÀ E PALLINA EXTRA DEL TAVOLO ORIGINALE")
+		_etichetta("Queste regole vengono dallo script del tavolo importato da VPX: al posto delle nostre. Qui si leggono soltanto; ognuna si può togliere e allora per quella torna la regola nostra.")
+		var rbs: Dictionary = nrg.get("ball_save", {}) if nrg.get("ball_save") is Dictionary else {}
+		if not rbs.is_empty():
+			var altre_bs: Array = []
+			for a in (rbs.get("altre", []) as Array):
+				if a is Dictionary:
+					altre_bs.append("%d s da %s%s" % [int(a.get("secondi", 0)), str(a.get("da", "")),
+						" (premio a caso: non agganciata)" if bool(a.get("caso", false)) else
+						("" if not (a.get("pezzi", []) as Array).is_empty() else " (nessun pezzo del tavolo: non agganciata)")])
+			var riga_bs := HBoxContainer.new()
+			_pannello.add_child(riga_bs)
+			var et_bs := Label.new()
+			et_bs.text = "Salva-pallina: %d secondi all'inizio pallina (Sub «%s»)%s" % [int(rbs.get("secondi", 0)),
+				str(rbs.get("da", "")), (" · altre attivazioni: " + ", ".join(altre_bs)) if not altre_bs.is_empty() else ""]
+			et_bs.autowrap_mode = TextServer.AUTOWRAP_WORD
+			et_bs.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			riga_bs.add_child(et_bs)
+			_bottone(riga_bs, "Togli", func():
+				_avviso(progetto.esegui({"comando": "regole_vpx", "azione": "togli", "regola": "ball_save"})["messaggio"])
+				_ricostruisci_pannello = true
+				_aggiorna_pannello.call_deferred(), "Torna il nostro salva-pallina")
+		var rss: Dictionary = nrg.get("skill_shot", {}) if nrg.get("skill_shot") is Dictionary else {}
+		if not rss.is_empty():
+			var pezzi_ss: Array = []
+			for p in (rss.get("pezzi", []) as Array):
+				if p is Dictionary:
+					pezzi_ss.append("%s/%s" % [str(p.get("id", "")), str(p.get("evento", ""))])
+			var luci_ss: Array = []
+			for l in (rss.get("luci", []) as Array):
+				luci_ss.append(str(l))
+			var riga_ss := HBoxContainer.new()
+			_pannello.add_child(riga_ss)
+			var et_ss := Label.new()
+			et_ss.text = "Tiro abilità: %d punti, sale di %d (variabile %s) · dato da: %s%s%s" % [int(rss.get("valore", 0)),
+				int(rss.get("aumento", 0)), str(rss.get("variabile", "")),
+				", ".join(pezzi_ss) if not pezzi_ss.is_empty() else "nessun pezzo del tavolo",
+				(" · luci " + ", ".join(luci_ss)) if not luci_ss.is_empty() else "",
+				(" · %d s" % int(rss.get("secondi", 0))) if int(rss.get("secondi", 0)) > 0
+					else " · il tempo non è scritto nello script (sta nel timer del tavolo)"]
+			et_ss.autowrap_mode = TextServer.AUTOWRAP_WORD
+			et_ss.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			riga_ss.add_child(et_ss)
+			_bottone(riga_ss, "Togli", func():
+				_avviso(progetto.esegui({"comando": "regole_vpx", "azione": "togli", "regola": "skill_shot"})["messaggio"])
+				_ricostruisci_pannello = true
+				_aggiorna_pannello.call_deferred(), "Il tiro abilità del tavolo non si arma più")
+		var res: Dictionary = nrg.get("extra_ball", {}) if nrg.get("extra_ball") is Dictionary else {}
+		if not res.is_empty():
+			var rc_es: Dictionary = res.get("raccolta", {}) if res.get("raccolta") is Dictionary else {}
+			var acc_es: Array = []
+			for a in (res.get("accesa_da", []) as Array):
+				if a is Dictionary:
+					acc_es.append(str(a.get("sub", "")) + ("" if bool(a.get("agganciata", false)) else " (non agganciata)"))
+			var riga_es := HBoxContainer.new()
+			_pannello.add_child(riga_es)
+			var et_es := Label.new()
+			et_es.text = "Pallina extra: si raccoglie in %s con la luce %s accesa · la luce si accende da %s" % [
+				("%s/%s" % [str(rc_es.get("id", "")), str(rc_es.get("evento", ""))]) if not rc_es.is_empty() else "nessun pezzo del tavolo",
+				str(rc_es.get("luce_vpx", "")) if str(rc_es.get("luce_vpx", "")) != "" else "nessuna",
+				", ".join(acc_es) if not acc_es.is_empty() else "nessuna Sub del tavolo"]
+			et_es.autowrap_mode = TextServer.AUTOWRAP_WORD
+			et_es.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			riga_es.add_child(et_es)
+			_bottone(riga_es, "Togli", func():
+				_avviso(progetto.esegui({"comando": "regole_vpx", "azione": "togli", "regola": "extra_ball"})["messaggio"])
+				_ricostruisci_pannello = true
+				_aggiorna_pannello.call_deferred(), "La pallina extra del tavolo non si raccoglie più")
 	# v0.18.2: misuratore di peso
 	var pz := ControlliEditor.peso(progetto.desc, progetto.cartella)
 	var lp := Label.new()
@@ -2522,6 +3084,200 @@ func _campo(f: Dictionary, v) -> void:
 			# v0.5: si applica quando si chiude la tavolozza (un solo passo di «annulla», non uno per ogni movimento)
 			_al_chiudere(cpb, func(c: Color): _imposta(k, c, true))
 			_pannello.add_child(cpb)
+		"info":
+			# R8C (05/12): campo in SOLA LETTURA (es. il suono del tavolo agganciato a un pezzo/evento)
+			_etichetta(nome)
+			_etichetta(str(v))
+
+## R11A (08/12/2026): COMANDATO DALLO SCRIPT (sola lettura). Un timer che lo script accende e spegne, una buca che lo
+## script abilita e spegne, un'immagine che gira solo col timer acceso, una luce che segue il timer: sono dati letti dallo
+## script del tavolo all'importazione (editor/timer_script_vpx.gd), quindi qui si vedono e NON si cambiano.
+func _pannello_script(id: String, chiave: String, e: Dictionary) -> void:
+	var righe: Array = []
+	var timer = progetto.desc.get(TimerScriptVPX.CHIAVE, {})
+	if timer is Dictionary:
+		var gt := str(e.get("gira_con", ""))
+		if gt != "" and (timer as Dictionary).has(gt):
+			var vt: Dictionary = timer[gt]
+			righe.append("gira solo col timer «%s» acceso (%d ms): lo accende %s, lo spegne %s" % [gt,
+				int(vt.get("intervallo_ms", 0)), _nomi_eventi(vt.get("accende", [])), _nomi_eventi(vt.get("spegne", []))])
+		var lt := str(e.get("luce_timer", ""))
+		if lt != "" and (timer as Dictionary).has(lt):
+			var vl: Dictionary = timer[lt]
+			righe.append("si accende col timer «%s»: lo accende %s, lo spegne %s" % [lt,
+				_nomi_eventi(vl.get("accende", [])), _nomi_eventi(vl.get("spegne", []))])
+	if chiave == "buche":
+		for b in (progetto.desc.get(TimerScriptVPX.CHIAVE_BUCHE, []) as Array):
+			if b is Dictionary and str(b.get("buca", "")) == id:
+				var cond := str(b.get("accende_da", ""))
+				righe.append("abilitata dallo script: all'inizio %s; si abilita con %s%s; si spegne con %s%s" % [
+					"collegata" if bool(b.get("iniziale", true)) else "SPENTA (la pallina passa sopra)",
+					_nomi_eventi(b.get("accende", [])), (" [%s]" % cond) if cond != "" else "",
+					_nomi_eventi(b.get("spegne", [])), ", a inizio pallina" if bool(b.get("inizio_pallina", false)) else ""])
+	# R11C: comandato dallo script da un MECCANISMO a due stati (la rampa che si alza e si abbassa, una porta, un blocco)
+	var vpx_pezzo := str(e.get("vpx", "")).to_lower()
+	for v in (progetto.desc.get(TimerScriptVPX.CHIAVE_MECC, []) as Array):
+		if not v is Dictionary:
+			continue
+		var dentro := str(v.get("perno", "")) == vpx_pezzo
+		for x in (v.get("pezzi", []) as Array):
+			if x is Dictionary and str(x.get("vpx", "")) == vpx_pezzo:
+				dentro = true
+		if not dentro:
+			continue
+		var stati: Dictionary = v.get("stati", {})
+		var chi := []
+		for lato in ["su", "giu"]:
+			var st: Dictionary = stati.get(lato, {}) if stati.get(lato) is Dictionary else {}
+			if st.is_empty():
+				continue
+			var nomi := []
+			for s2 in (st.get("sub", []) as Array):
+				nomi.append("«%s»" % str(s2))
+			var cond := str(st.get("cond", ""))
+			chi.append("%s con %s a %s%s%s" % [lato, ", ".join(PackedStringArray(nomi)) if not nomi.is_empty() else "-",
+				_nomi_eventi(st.get("eventi", [])), (" se %s" % cond) if cond != "" else "",
+				(", tutti insieme" if bool(st.get("tutte", false)) else "")])
+		if not chi.is_empty():
+			righe.append("comandato dallo script: %s — all'inizio %s" % ["; ".join(PackedStringArray(chi)),
+				"su" if str(v.get("iniziale", "su")) == "su" else "giù"])
+	if righe.is_empty():
+		return
+	_pannello.add_child(HSeparator.new())
+	_titolo_pannello("COMANDATO DALLO SCRIPT (sola lettura)")
+	for r in righe:
+		_etichetta(str(r))
+
+## Gli eventi di una voce letta dallo script, in parole: [{"id","evento"}] o «inizio pallina» → "pezzo/evento, …".
+func _nomi_eventi(lista) -> String:
+	if not lista is Array or (lista as Array).is_empty():
+		return "niente di riconosciuto"
+	var parti: Array = []
+	for e in lista:
+		if not e is Dictionary:
+			continue
+		if e.has("inizio_pallina"):
+			parti.append("inizio pallina")
+		else:
+			parti.append("%s/%s" % [str(e.get("id", "")), str(e.get("evento", ""))])
+	return ", ".join(PackedStringArray(parti)) if not parti.is_empty() else "niente di riconosciuto"
+
+## R8B (04/12): PANNELLO RITORNO nella scheda di una buca. I dati stanno in desc["ritorni"]; qui si leggono e si
+## scrivono con gli stessi comandi usati dall'AI («ritorno» per creare/togliere, «imposta» per i campi).
+func _pannello_suono(id: String) -> void:
+	var voce := SuoniPezzi.del_pezzo(progetto.desc, id)
+	if voce.is_empty():
+		return
+	_pannello.add_child(HSeparator.new())
+	_titolo_pannello("SUONI DEL TAVOLO ORIGINALE")
+	_etichetta("Questi suoni vengono dallo script del tavolo importato da VPX: partono al posto del nostro suono, solo per questo pezzo.")
+	for ev in voce:
+		var v = voce[ev]
+		if not v is Dictionary:
+			continue
+		var nomi: Array = (v.get("suoni", []) as Array).map(func(x): return str(x.get("file", "")).get_file())
+		var etichetta := str((RegiaDati.EVENTI.get(str(ev), [str(ev)]) as Array)[0])
+		_campo({"k": "suono_" + str(ev), "nome": etichetta, "tipo": "info"}, ", ".join(nomi) +
+			(" (scelti a caso, come nello script)" if bool(v.get("caso", false)) else ""))
+	_bottone(_pannello, "Togli i suoni del tavolo di questo pezzo", func():
+		_comando({"comando": "suono_pezzo", "azione": "togli", "id": id})
+		_ricostruisci_pannello = true
+		_aggiorna_pannello.call_deferred(), "Il pezzo torna a usare il nostro suono")
+
+## R10D (07/12/2026): SENSORE IN QUOTA. Un sensore importato che appoggia su una superficie (rampa o piano rialzato)
+## porta la sua altezza nei campi «quota» (mm) e «quota_alta» (mm) e il nome della rampa in «rampa». Conta solo la
+## pallina che passa a quell'altezza: la riga qui sotto lo dice (sola lettura, i valori li calcola l'importazione).
+func _pannello_sensore_quota(e: Dictionary) -> void:
+	if not TavoloFisico.sensore_in_quota(e):
+		return
+	_pannello.add_child(HSeparator.new())
+	_titolo_pannello("IN QUOTA")
+	var rampa := str(e.get("rampa", ""))
+	var q := float(e.get("quota", 0.0))
+	var qa := float(e.get("quota_alta", 0.0))
+	_etichetta("Sensore in quota (sola lettura): sopra %s a %.0f mm%s." % [
+		("la rampa «%s»" % rampa) if rampa != "" else "un piano rialzato", q,
+		(" (il suo volume arriva a %.0f mm)" % (q + qa)) if qa > 0.0 else ""])
+	_etichetta("Conta la pallina che passa a quell'altezza; quella che passa sotto, sul piano, non lo fa scattare.")
+
+## R9 (06/12): PUNTI DEL TAVOLO ORIGINALE nella scheda del pezzo. I punti letti dallo script di VPX per gli eventi di
+## questo pezzo si vedono in sola lettura; si possono cambiare o togliere (tutto annullabile, comando «punti_pezzo»).
+func _pannello_punti(id: String) -> void:
+	var voce := RegoleBase.punti_del_pezzo(progetto.desc, id)
+	if voce.is_empty():
+		return
+	_pannello.add_child(HSeparator.new())
+	_titolo_pannello("PUNTI DEL TAVOLO ORIGINALE")
+	_etichetta("Questi punti vengono dallo script del tavolo importato da VPX: al posto dei nostri, solo per questo pezzo ed evento.")
+	for ev in voce:
+		var v = voce[ev]
+		if not v is Dictionary:
+			continue
+		var evn := str(ev)
+		var etichetta := str((RegiaDati.EVENTI.get(evn, [evn]) as Array)[0])
+		var coda := ""
+		if bool(v.get("condizionato", false)):
+			coda += " (nello script dipende da una condizione)"
+		if str(v.get("variabile", "")) != "":
+			coda += " (valore della variabile %s)" % str(v.get("variabile", ""))
+		_campo({"k": "punti_" + evn, "nome": etichetta, "tipo": "info"},
+			"Punti dal tavolo originale: %d (%s)%s" % [int(v.get("punti", 0)), str(v.get("da", "")), coda])
+		var riga := HBoxContainer.new()
+		_pannello.add_child(riga)
+		var sb := _numero(riga, float(v.get("punti", 0)), 0, 100000000, 1.0)
+		_bottone(riga, "Cambia", func():
+			_comando({"comando": "punti_pezzo", "azione": "metti", "id": id, "evento": evn, "punti": int(sb.value)})
+			_ricostruisci_pannello = true
+			_aggiorna_pannello.call_deferred(), "I punti di questo evento diventano quelli scritti qui")
+		_bottone(riga, "Torna ai nostri", func():
+			_comando({"comando": "punti_pezzo", "azione": "togli", "id": id, "evento": evn})
+			_ricostruisci_pannello = true
+			_aggiorna_pannello.call_deferred(), "Questo evento torna a dare i nostri punti")
+	_bottone(_pannello, "Togli tutti i punti del tavolo di questo pezzo", func():
+		_comando({"comando": "punti_pezzo", "azione": "togli", "id": id})
+		_ricostruisci_pannello = true
+		_aggiorna_pannello.call_deferred(), "Il pezzo torna ai nostri punti per tutti i suoi eventi")
+
+func _pannello_ritorno(id: String, e: Dictionary) -> void:
+	_pannello.add_child(HSeparator.new())
+	_titolo_pannello("RITORNO")
+	var r: Dictionary = progetto.ritorno(id)
+	var buche: Array = progetto.desc.get("buche", [])
+	if r.is_empty():
+		_etichetta("Nessun ritorno: se la pallina entra, la buca fa il suo lavoro normale.")
+		var riga := HBoxContainer.new()
+		_pannello.add_child(riga)
+		var ob := OptionButton.new()
+		for bu in buche:
+			if str(bu.get("id", "")) == id:
+				continue
+			ob.add_item(str(bu["id"]))
+		if ob.item_count == 0:
+			_etichetta("Servono due buche per creare un ritorno.")
+			return
+		riga.add_child(ob)
+		_bottone(riga, "Crea ritorno verso la buca scelta", func():
+			_comando({"comando": "ritorno", "azione": "crea", "da": id, "a": ob.get_item_text(ob.selected)})
+			_ricostruisci_pannello = true
+			_aggiorna_pannello.call_deferred(), "La pallina che entra in questa buca sparisce e rinasce calciata dall'altra")
+		return
+	var dest := OptionButton.new()
+	for bu in buche:
+		dest.add_item(str(bu["id"]))
+		if str(bu["id"]) == str(r.get("a", "")):
+			dest.selected = dest.item_count - 1
+	dest.item_selected.connect(func(i): _imposta("ritorno_a", dest.get_item_text(i), true))
+	_etichetta("Destinazione (buca in cui rinasce la pallina)")
+	_pannello.add_child(dest)
+	_campo({"k": "ritorno_tempo", "nome": "Ritardo", "tipo": "num", "unita": "s", "min": 0.0, "max": 30.0}, r.get("tempo", 0.9))
+	_campo({"k": "ritorno_forza", "nome": "Forza del calcio", "tipo": "num", "unita": "mm/s", "min": 0.0, "max": 4000.0}, r.get("forza", 650.0))
+	_campo({"k": "ritorno_angolo", "nome": "Angolo del calcio", "tipo": "num", "unita": "°", "min": -360.0, "max": 360.0}, r.get("angolo", 0.0))
+	if pro:
+		_campo({"k": "ritorno_inclinazione", "nome": "Inclinazione del calcio", "tipo": "num", "unita": "°", "min": -90.0, "max": 90.0}, r.get("inclinazione", 0.0))
+	_bottone(_pannello, "Togli il ritorno", func():
+		_comando({"comando": "ritorno", "azione": "togli", "da": id})
+		_ricostruisci_pannello = true
+		_aggiorna_pannello.call_deferred(), "La buca torna a fare il suo lavoro normale")
 
 ## Tavolozza dei colori: il colore si applica DOPO che la sua finestra si è chiusa del tutto (call_deferred). Prima si
 ## applicava subito e il pannello, ricostruito, cancellava il pulsante mentre chiudeva la finestra: il programma si

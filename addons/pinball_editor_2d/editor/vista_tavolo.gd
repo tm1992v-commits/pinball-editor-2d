@@ -510,7 +510,12 @@ func _draw() -> void:
 		PittorePezzi.luce(self, i, d, 0.7)
 	draw_set_transform_matrix(Transform2D.IDENTITY)
 	for s in d.get("sensori", []):
-		_rettangolo(s["pos"], s["dim"], 0.0, Color(0.4, 1.0, 0.5), false)
+		# R10C: un sensore invisibile (nel formato del pezzo: `visible: false`) si vede come CONTORNO TRATTEGGIATO solo qui
+		# nell'editor; in partita non si disegna (non si vedeva neanche nel tavolo di origine, ma contava la pallina).
+		if bool(s.get("invisibile", false)):
+			_rettangolo_tratteggiato(s["pos"], s["dim"], 0.0, Color(0.95, 0.75, 1.0, 0.9))
+		else:
+			_rettangolo(s["pos"], s["dim"], 0.0, Color(0.4, 1.0, 0.5), false)
 	for k in d.get("kickback", []):
 		PittorePezzi.disegna(self, "kickback", k, d, base)
 	draw_set_transform_matrix(Transform2D.IDENTITY)
@@ -1209,6 +1214,29 @@ func _rettangolo(pos: Vector2, dim: Vector2, ang: float, c: Color, pieno: bool) 
 		draw_colored_polygon(pts, Color(c, 0.85))
 	pts.append(pts[0])
 	draw_polyline(pts, c, 2.0)
+
+## R10C: riquadro a TRATTEGGIO (pezzi invisibili ma attivi: si vedono solo in modifica, mai in gioco).
+func _rettangolo_tratteggiato(pos: Vector2, dim: Vector2, ang: float, c: Color) -> void:
+	var h := dim * 0.5
+	var pts := PackedVector2Array()
+	for v in [Vector2(-h.x, -h.y), Vector2(h.x, -h.y), Vector2(h.x, h.y), Vector2(-h.x, h.y)]:
+		pts.append(px(pos + v.rotated(ang)))
+	pts.append(pts[0])
+	for i in range(pts.size() - 1):
+		var a := pts[i]
+		var b := pts[i + 1]
+		var lung := a.distance_to(b)
+		if lung <= 0.001:
+			continue
+		var dir := (b - a) / lung
+		var s := 0.0
+		var pieno := true
+		while s < lung:
+			var fine := minf(s + 3.0, lung)
+			if pieno:
+				draw_line(a + dir * s, a + dir * fine, c, 2.0)
+			pieno = not pieno
+			s = fine
 
 # ================================================================ ricerca col mouse
 func _raggio_presa(chiave: String, e: Dictionary) -> float:

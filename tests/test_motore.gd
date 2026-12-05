@@ -82,6 +82,8 @@ func _esegui() -> void:
 	await _test_fila()
 	await _test_fisica_tavolo()
 	await _test_magnete_attira()
+	await _test_campi_editor()       # R11B: magnete e piatto rotante col motore dell'editor
+	await _test_campi_vpx()          # R11B: gli stessi campi col motore VPX (riserva GDScript e mondo C++)
 	_test_vpx_buca()
 	_test_vpx_bersaglio()
 	_test_stati_pezzi()
@@ -94,6 +96,10 @@ func _esegui() -> void:
 	await _test_sensori_verso()
 	await _test_ritorno_buche()
 	_test_ritorni_script()
+	await _test_ritorno_buche_vecchie()
+	await _test_ritorno_buche_vpx()
+	await _test_sequenze_luci()
+	await _test_sensore_quota()  # R10D2: sensori in quota col motore dell'editor (rampa finta, 1/0/2 passaggi, costo)
 	await _test_calo()          # (chiude il tavolo di prova: resta l'ultima)
 	print("\n==== MOTORE: %d OK, %d FALLITI ====" % [ok, falliti.size()])
 	for f in falliti:
@@ -166,6 +172,78 @@ func _test_ritorno_buche() -> void:
 	t.queue_free()
 	await passi(3)
 
+## R8B (04/12): TAVOLO VECCHIO senza desc["ritorni"]. I ritorni si ricavano come prima da vpx_script (o dallo script
+## del pack): questo controllo difende la compatibilità dei tavoli importati prima del salvataggio dei ritorni.
+func _test_ritorno_buche_vecchie() -> void:
+	var d := descrizione()
+	d["buche"] = [
+		{"id": "entrata", "vpx": "K9", "pos": Vector2(200, 300), "raggio": 22.0, "tipo": "tiene", "tempo": 0.5,
+			"uscita_dir": Vector2(0, -1), "uscita_vel": 400.0},
+		{"id": "uscita", "vpx": "K10", "pos": Vector2(200, 420), "raggio": 22.0, "tipo": "tiene", "tempo": 0.5,
+			"uscita_dir": Vector2(0, -1), "uscita_vel": 400.0},
+	]
+	d.erase("ritorni")
+	d["vpx_script"] = {"ritorni": {"k9": {"a": "k10", "kick": [180.0, 5.0, 0.0], "tempo_ms": 900,
+		"timer": ["timer009", "timer010"], "da": "k9_hit"}}}
+	var t := TavoloFisico.new(d)
+	add_child(t)
+	await passi(2)
+	var r: Dictionary = t.ritorni.get("entrata", {})
+	controlla(str(r.get("a", "")) == "uscita" and is_equal_approx(float(r.get("tempo", 0.0)), 0.9)
+		and is_equal_approx(float(r.get("forza", 0.0)), 269.875),
+		"R8B tavolo vecchio: senza desc[\"ritorni\"] il ritorno si ricava da vpx_script (entrata → uscita, 0,90 s, 269,875 mm/s)")
+	t.queue_free()
+	await passi(3)
+
+## R8B (04/12): RITORNO SALVATO fra due buche, col motore VPX. Le due buche sono pezzi veri del tavolo (campo «vpx»),
+## il ritorno è in desc["ritorni"]: la pallina entra in K9, è distrutta e rinasce da K10 calciata.
+func _desc_ritorni_vpx() -> Dictionary:
+	var d := _desc_minima_vpx()
+	d["muri"] = []
+	# p dei kicker VPX è in unità VPX: le posizioni dell'editor sono in mm (1 unità = 0,53975 mm)
+	var mm := 0.53975
+	d["buche"] = [
+		{"id": "entrata", "vpx": "K9", "pos": Vector2(500, 500) * mm, "raggio": 13.5, "tipo": "tiene", "tempo": 1.0,
+			"uscita_dir": Vector2(0, -1), "uscita_vel": 650.0, "uscita": Vector2(500, 500) * mm},
+		{"id": "uscita", "vpx": "K10", "pos": Vector2(500, 800) * mm, "raggio": 13.5, "tipo": "tiene", "tempo": 1.0,
+			"uscita_dir": Vector2(0, -1), "uscita_vel": 650.0, "uscita": Vector2(500, 800) * mm},
+	]
+	d["ritorni"] = [{"da": "entrata", "a": "uscita", "tempo": 0.2, "angolo": 180.0, "forza": 270.0, "inclinazione": 0.0}]
+	var js := {"fisica": {"gravita": [0.0, 0.3, -1.78]}, "tavolo": {"bordi": [0, 0, 1000, 2000]},
+		"urti_tutti": [
+			{"tipo": "sensore", "ruolo": "kicker", "parte": "K9", "p": [500, 500, 25], "box": [475, 475, 0, 525, 525, 50]},
+			{"tipo": "sensore", "ruolo": "kicker", "parte": "K10", "p": [500, 800, 25], "box": [475, 775, 0, 525, 825, 50]},
+		],
+		"elementi": [
+			{"tipo": "kicker", "nome": "K9", "proprieta": {"Legacy": true, "Enabled": true, "Scatter": 0.0, "HitAccuracy": 0.7, "FallThrough": false}},
+			{"tipo": "kicker", "nome": "K10", "proprieta": {"Legacy": true, "Enabled": true, "Scatter": 0.0, "HitAccuracy": 0.7, "FallThrough": false}},
+		]}
+	d["vpx_motore"] = CaricaVPX.impacchetta(js)
+	return d
+
+func _test_ritorno_buche_vpx() -> void:
+	FisicaVPX.solo_gdscript = true
+	var tv := TavoloVPX.new(_desc_ritorni_vpx())
+	add_child(tv)
+	await passi(3)
+	controlla(tv.fisica != null and tv.ritorni.has("entrata"),
+		"R8B ritorno salvato (VPX): il tavolo carica desc[\"ritorni\"] e le due buche sono pezzi veri")
+	var buca_a := Vector2(500, 500) * 0.53975
+	var buca_b := Vector2(500, 800) * 0.53975
+	tv.genera_pallina(buca_a, Vector2.ZERO)
+	await passi(3)
+	await passi(int(0.35 * Engine.physics_ticks_per_second))
+	var rinata: Pallina = null
+	for bp in tv.palline:
+		if is_instance_valid(bp) and bp.global_position.distance_to(buca_b) < 80.0:
+			rinata = bp
+	var vv: Vector2 = tv.velocita_pallina(rinata) if rinata != null else Vector2.ZERO
+	controlla(rinata != null and vv.length() > 40.0,
+		"R8B ritorno salvato (VPX): la pallina entra in «entrata», rinasce in «uscita» e va a %.0f mm/s" % vv.length())
+	tv.queue_free()
+	await passi(3)
+	FisicaVPX.solo_gdscript = false
+
 func controlla(cond: bool, nome: String) -> void:
 	if cond:
 		ok += 1
@@ -182,6 +260,113 @@ func pulisci() -> void:
 	tavolo.togli_tutte()
 	eventi.clear()
 	await passi(4)
+
+## R10D2 (07/12/2026): SENSORI IN QUOTA col motore dell'editor. La pallina che percorre un binario ha collision_layer = 0,
+## quindi l'Area2D di un sensore non la vede: i sensori con «quota»/«rampa» si controllano a ogni fotogramma con
+## l'altezza del centro della pallina (TavoloFisico._sensori_in_quota_passo). Qui si misura: 1 passaggio = 1 evento,
+## pallina sul piano sotto il sensore = 0, due passaggi = 2, sensore senza quota = Area2D come prima, costo del controllo.
+func _test_sensore_quota() -> void:
+	var d := _desc_minima_vpx()
+	d["muri"] = []
+	d["dimensioni"] = Vector2(600, 6000)
+	d["rampe"] = [{"id": "rq", "punti": [Vector3(300, 4600, 0), Vector3(300, 4100, 50), Vector3(300, 3600, 100)]}]
+	d["sensori"] = [
+		{"id": "s_quota", "pos": Vector2(300, 4100), "dim": Vector2(80, 16), "quota": 50.0, "quota_alta": 27.0, "rampa": "rq"},
+		{"id": "s_alto", "pos": Vector2(450, 5000), "dim": Vector2(80, 16), "quota": 60.0, "quota_alta": 27.0},
+		{"id": "s_piano", "pos": Vector2(150, 5000), "dim": Vector2(80, 16)},
+	]
+	var t := TavoloFisico.new(d)
+	add_child(t)
+	var conta := {}
+	t.evento.connect(func(tipo: String, id: String, _p: Vector2):
+		if tipo == "sensore":
+			conta[id] = int(conta.get(id, 0)) + 1)
+	await passi(2)
+	controlla((t.get("_sensori_quota") as Array).size() == 2 and (t.get("_sensori_quota_dentro") as Dictionary).has("s_quota"),
+		"sensore in quota: i due sensori con «quota» non usano l'Area2D, quello senza quota resta il sensore di sempre")
+	# --- 1) UN passaggio: la pallina sale sul binario, attraversa il sensore a metà rampa ed esce dalla cima
+	var b := t.genera_pallina(Vector2(300, 4600), Vector2.ZERO)
+	await passi(1)
+	b.sali_su(t.rampe["rq"], 2200.0, 0.0, 0.0)
+	var vicino := 1e9                       # distanza minima dal centro del sensore (in pianta)
+	var altezza_li := -1.0                  # altezza (fondo) della pallina in quel fotogramma
+	var centro_li := -1.0
+	for i in 400:
+		await get_tree().physics_frame
+		if not is_instance_valid(b) or not b.sul_binario():
+			break
+		var dd := b.global_position.distance_to(Vector2(300, 4100))
+		if dd < vicino:
+			vicino = dd
+			altezza_li = b.altezza
+			centro_li = t.altezza_centro_pallina(b)
+	print("MISURA SENSORE_IN_QUOTA fondo=%.1f mm centro=%.1f mm (quota del sensore 50,0 mm, volume 50,0-77,0 mm) a %.1f mm dal centro del sensore" % [
+		altezza_li, centro_li, vicino])
+	controlla(int(conta.get("s_quota", 0)) == 1,
+		"sensore in quota: UN passaggio della pallina sul binario = %d evento (atteso 1)" % int(conta.get("s_quota", 0)))
+	controlla(centro_li >= 50.0 and centro_li <= 77.0 and absf(altezza_li + t.r_pallina - centro_li) < 0.01,
+		"sensore in quota: il centro della pallina passa a %.1f mm, dentro il volume [50,0; 77,0] (fondo %.1f + raggio %.1f)" % [
+			centro_li, altezza_li, t.r_pallina])
+	# --- 2) DUE passaggi: la pallina non arriva in cima, si ferma e torna giù: 1 evento in salita + 1 in discesa
+	await passi(10)
+	var b2 := t.genera_pallina(Vector2(300, 4600), Vector2.ZERO)
+	await passi(1)
+	b2.sali_su(t.rampe["rq"], 1500.0, 0.0, 0.0)
+	var giri := 0
+	var prima := int(conta.get("s_quota", 0))
+	for i in 600:
+		await get_tree().physics_frame
+		if not is_instance_valid(b2):
+			break
+		if not b2.sul_binario():
+			giri += 1                       # uscita dal binario (in fondo): la pallina è tornata giù
+			if giri >= 2:
+				break
+	controlla(int(conta.get("s_quota", 0)) - prima == 2,
+		"sensore in quota: salita e discesa della stessa pallina = %d eventi (attesi 2)" % (int(conta.get("s_quota", 0)) - prima))
+	# --- 3) la pallina sul PIANO che passa sotto un altro sensore in quota (stessa forma, quota 60 mm): 0 eventi
+	t.genera_pallina(Vector2(450, 5120), Vector2(0, -800))
+	await passi(50)
+	controlla(int(conta.get("s_alto", 0)) == 0,
+		"sensore in quota: la pallina sul piano che passa SOTTO non lo fa scattare (%d eventi su «s_alto», quota 60 mm)" % int(conta.get("s_alto", 0)))
+	# --- 4) il sensore SENZA quota è identico a prima (Area2D): la pallina sul piano lo fa scattare una volta
+	var b3 := t.genera_pallina(Vector2(150, 5120), Vector2(0, -800))
+	var ymin := 1e9
+	var xmin := -1.0
+	for i in 60:
+		await get_tree().physics_frame
+		if is_instance_valid(b3):
+			ymin = minf(ymin, b3.global_position.y)
+			xmin = b3.global_position.x
+	print("PROVA_SENSORE_PIANO y minima=%.1f x=%.1f (sensore a y=5000, x=150) eventi s_piano=%d" % [ymin, xmin, int(conta.get("s_piano", 0))])
+	controlla(int(conta.get("s_piano", 0)) == 1,
+		"sensore senza quota: la pallina sul piano lo fa scattare %d volta (attesa 1, Area2D come prima)" % int(conta.get("s_piano", 0)))
+	# --- 5) costo del controllo: 2000 fotogrammi con 8 sensori in quota e 3 palline
+	var d8 := _desc_minima_vpx()
+	d8["muri"] = []
+	d8["dimensioni"] = Vector2(600, 9000)
+	d8["rampe"] = []
+	var sens8: Array = []
+	for i in 8:
+		sens8.append({"id": "q%d" % i, "pos": Vector2(40 + 65 * i, 8600), "dim": Vector2(40, 14),
+			"quota": 30.0 + 10.0 * i, "quota_alta": 27.0})
+	d8["sensori"] = sens8
+	var t8 := TavoloFisico.new(d8)
+	add_child(t8)
+	await passi(2)
+	for i in 3:
+		t8.genera_pallina(Vector2(100 + 150 * i, 8800), Vector2.ZERO)
+	await passi(2)
+	var t_inizio := Time.get_ticks_usec()
+	for i in 2000:
+		t8._sensori_in_quota_passo()
+	var us := float(Time.get_ticks_usec() - t_inizio) / 2000.0
+	print("COSTO_SENSORI_IN_QUOTA %.1f us per fotogramma = %.4f ms (8 sensori, %d palline)" % [us, us / 1000.0, t8.palline.size()])
+	controlla(us < 200.0,
+		"sensori in quota: il controllo costa %.4f ms per fotogramma con 8 sensori e 3 palline" % (us / 1000.0))
+	t.queue_free()
+	t8.queue_free()
+	await passi(3)
 
 func aspetta(ev: String, max_s: float) -> bool:
 	for i in int(max_s * 240.0):
@@ -488,6 +673,137 @@ func _test_magnete_attira() -> void:
 		"magnete «attira»: spento fermo, acceso dal sensore tira verso il centro, si spegne da solo (x=%.1f)" % b.global_position.x)
 	t.queue_free()
 	await passi(2)
+
+# ================================================================================================================================
+# R11B (09/12/2026): CAMPI (magnete «attira») E PIATTO ROTANTE («gira»). Le stesse due prove nei DUE motori: la fisica dei
+# campi è una sola (motore/tavolo_fisico.gd, _campi_passo + _campo_…), col motore VPX cambia solo come si legge e si muove
+# la pallina. Osservabile scelto: la x della pallina (la gravità tira in +y, quindi la x mostra SOLO la spinta del campo).
+# Soglie dichiarate: magnete spento = la pallina resta entro 1 mm; acceso = si avvicina al centro di almeno 10 mm;
+# piatto = la pallina dentro il raggio si sposta in senso tangenziale di almeno 3 mm in 0,4 s, fuori dal raggio < 1 mm.
+const CAMPO_SCATTO := 0.5        # secondi di gioco per finestra: si contano sul tempo del tavolo, non sui fotogrammi
+                                 # (il motore dell'editor gira a 240 passi/s, il motore VPX a 60: stesso tempo, stesso esito)
+
+func _test_campi_editor() -> void:
+	await pulisci()
+	var d := descrizione()
+	# gravità bassa: la prova guarda la spinta dei campi, non la caduta (con la gravità del tavolo la pallina esce dal
+	# raggio del magnete in 0,2 s e il campo non fa in tempo a lavorare)
+	d["fisica"] = {"gravita": 120.0}
+	d["campi"] = [
+		{"id": "mag", "tipo": "attira", "pos": Vector2(450, 700), "raggio": 40.0, "forza_vpx": 5.0,
+			"accendi_con": ["s_mag"], "acceso_per": 1.5, "acceso": false},
+		{"id": "giro", "tipo": "gira", "pos": Vector2(200, 800), "raggio": 51.0, "velocita": 10.0,
+			"accel": 10.0, "accel_giu": 10.0, "senso": 1.0, "acceso": true},
+	]
+	var t := TavoloFisico.new(d)
+	add_child(t)
+	await passi(2)
+	await _prova_campi(t, "motore dell'editor")
+	t.queue_free()
+	await passi(2)
+
+## R11B: le due prove dei campi su un tavolo qualunque (funziona con i due motori: usa solo le funzioni del gioco).
+func _prova_campi(t: TavoloFisico, motore: String) -> void:
+	var c := Vector2(450, 700)
+	# 1) MAGNETE SPENTO: la pallina a 30 mm dal centro non si muove verso il centro
+	var b := t.genera_pallina(c + Vector2(30, 0), Vector2.ZERO)
+	var x_spento := 999.0
+	var t0 := t.t_gioco
+	while t.t_gioco - t0 < CAMPO_SCATTO:
+		await get_tree().physics_frame
+		if is_instance_valid(b):
+			x_spento = minf(x_spento, b.global_position.x)
+	# 2) MAGNETE ACCESO dal sensore (1,5 s): la pallina si avvicina al centro
+	t._segnala("sensore", "s_mag", c)
+	var acceso := bool(t.campi_accesi.get("mag", false))
+	var x_acceso := 999.0
+	t0 = t.t_gioco
+	while t.t_gioco - t0 < CAMPO_SCATTO:
+		await get_tree().physics_frame
+		if is_instance_valid(b):
+			x_acceso = minf(x_acceso, b.global_position.x)
+	var ancora_acceso := bool(t.campi_accesi.get("mag", false))
+	controlla(acceso and ancora_acceso and x_spento > c.x + 29.0 and x_acceso < c.x + 20.0,
+		"[%s] magnete «attira»: spento la pallina non si muove (x minima %.1f), acceso dal sensore la tira verso il centro (x minima %.1f, centro %.1f)" % [
+			motore, x_spento, x_acceso, c.x])
+	# 3) si spegne da solo dopo «acceso_per» (1,5 s)
+	await _attendi_gioco(t, 1.1)
+	controlla(not bool(t.campi_accesi.get("mag", true)),
+		"[%s] magnete «attira»: si spegne da solo dopo 1,5 s (sensore acceso, poi spento senza aiuti)" % motore)
+	# 4) PIATTO ROTANTE: la pallina sotto il centro (0, 30 mm) è trascinata di lato; quella fuori dal raggio no
+	var g := Vector2(200, 800)
+	var dentro := t.genera_pallina(g + Vector2(0, 30), Vector2.ZERO)
+	var fuori := t.genera_pallina(g + Vector2(0, 70), Vector2.ZERO)
+	var xd0 := dentro.global_position.x
+	var xf0 := fuori.global_position.x
+	var xd := xd0
+	var xf := xf0
+	t0 = t.t_gioco
+	while t.t_gioco - t0 < CAMPO_SCATTO:
+		await get_tree().physics_frame
+		if is_instance_valid(dentro):
+			xd = dentro.global_position.x
+		if is_instance_valid(fuori):
+			xf = fuori.global_position.x
+	var spostato := xd0 - xd
+	var fermo := absf(xf0 - xf)
+	controlla(spostato > 3.0 and fermo < 1.0,
+		"[%s] piatto rotante: dentro il raggio la pallina è trascinata (%.1f mm in %.2f s), fuori dal raggio ferma (%.1f mm)" % [
+			motore, spostato, CAMPO_SCATTO, fermo])
+
+## R11B: gli stessi campi col MOTORE VPX, riconosciuti come li lascia l'importazione di un tavolo (campo «attira» acceso
+## dal sensore che sta sopra al magnete, piatto rotante sempre acceso con il sensore che gli dà centro e raggio).
+func _desc_campi_vpx() -> Dictionary:
+	var mm := 0.53975
+	var d := _desc_minima_vpx()
+	d["dimensioni"] = Vector2(600, 1400)
+	# sensore del magnete = trigger rotondo del motore VPX (raggio 40 unità = 21,6 mm) accanto al centro del magnete
+	var sopra := Vector2(450, 700) / mm
+	var piatto := Vector2(200, 800) / mm
+	d["sensori"] = [{"id": "s_mag", "vpx": "S_mag", "pos": Vector2(450, 700), "dim": Vector2(40, 40)}]
+	d["campi"] = [
+		{"id": "mag", "vpx": "S_mag", "tipo": "attira", "pos": Vector2(450, 700), "raggio": 40.0, "forza_vpx": 5.0,
+			"accendi_con": ["s_mag"], "acceso_per": 1.5, "acceso": false},
+		{"id": "giro", "vpx": "Gira", "tipo": "gira", "pos": Vector2(200, 800), "raggio": 40.0, "velocita": 10.0,
+			"accel": 10.0, "accel_giu": 10.0, "senso": 1.0, "acceso": true},
+	]
+	var urti: Array = [{"tipo": "linea", "parte": "Muro", "p": [0, 600, 1000, 600], "box": [0, 600, 0, 1000, 600, 50], "elasticita": 0.6},
+		{"tipo": "sensore", "parte": "S_mag", "p": [sopra.x, sopra.y, 40], "box": [sopra.x - 40, sopra.y - 40, 0, sopra.x + 40, sopra.y + 40, 50]}]
+	# gravità bassa (0,03 invece di 0,3): la prova guarda la spinta dei campi, non la caduta (altrimenti la pallina esce
+	# dal raggio del magnete in 0,2 s e del piatto in 0,5 s)
+	var js := {"fisica": {"gravita": [0.0, 0.03, -1.78]}, "tavolo": {"bordi": [0, 0, 1000, 2000]}, "urti_tutti": urti, "elementi": []}
+	d["vpx_motore"] = CaricaVPX.impacchetta(js)
+	return d
+
+func _test_campi_vpx() -> void:
+	var motori := [true]
+	if ClassDB.class_exists("MotoreVPX"):
+		motori = [true, false]          # prima la riserva GDScript, poi il mondo C++ (se la libreria c'è)
+	for solo_gd in motori:
+		FisicaVPX.solo_gdscript = solo_gd
+		var tv := TavoloVPX.new(_desc_campi_vpx())
+		add_child(tv)
+		await passi(3)
+		if tv.fisica == null:
+			controlla(false, "R11B campi col motore VPX: motore non caricato (%s)" % tv.errore)
+			tv.queue_free()
+			await passi(2)
+			continue
+		var nome := "VPX, riserva GDScript" if solo_gd else "VPX in C++"
+		await _prova_campi(tv, nome)
+		# il piatto: misura anche la VELOCITÀ tangenziale (dal motore), non solo lo spostamento
+		var g := Vector2(200, 800)
+		var b := tv.genera_pallina(g + Vector2(0, 30), Vector2.ZERO)
+		await passi(2)
+		var v0 := tv.velocita_pallina(b).x
+		await _attendi_gioco(tv, CAMPO_SCATTO)
+		var v1 := tv.velocita_pallina(b).x if is_instance_valid(b) else 0.0
+		controlla(absf(v0) < 20.0 and v1 < -40.0,
+			"[%s] piatto rotante: la velocità tangenziale cresce dentro il raggio (%.0f → %.0f mm/s; il piatto a quella distanza vale %.0f mm/s)" % [
+				nome, v0, v1, 30.0 * 0.67469 * 10.0])
+		tv.queue_free()
+		await passi(2)
+	FisicaVPX.solo_gdscript = false
 
 ## 0.36-dev (29/11): motore VPX, buca e bersaglio che cade, su un tavolo minimo costruito qui (niente tavoli di terzi)
 static func _vpx_minimo(urti: Array, elementi: Array) -> FisicaVPX:
@@ -1179,3 +1495,265 @@ func _test_porte_due_sensori() -> void:
 		"porta di un tavolo dell'editor: si disegna come prima")
 	controlla(PittorePezzi.porta_visibile({"id": "p", "immagine": "mia"}, {"grafica_cotta": true}),
 		"porta con un'immagine sua: si disegna anche sul tavolo cotto")
+
+# ================================================================ R8H (06/12/2026): SEQUENZE DI LUCI (lightseq di VPX)
+## Lo script finto del tavolo di prova: un modo attesa con un programma di 4 chiamate, il PlayDone che lo fa
+## ripartire, una chiamata nella routine del tilt e una in una regola (evento di un pezzo).
+static func _script_finto() -> String:
+	return """Sub StartAttractMode
+    StartLightSeq
+End Sub
+
+Sub StartLightSeq()
+    LightSeqFinto.UpdateInterval = 8
+    LightSeqFinto.Play SeqBlinking, , 5, 150
+    LightSeqFinto.Play SeqUpOn, 50, 1
+    LightSeqFinto.UpdateInterval = 5
+    LightSeqFinto.Play SeqRandom, 50, , 1000
+    LightSeqFinto.Play SeqAllOff
+End Sub
+
+Sub LightSeqFinto_PlayDone()
+    StartLightSeq
+End Sub
+
+Sub CheckTilt
+    If Tilt > 15 Then
+        LightSeqFinto.Play SeqLeftOn, 50, 1
+    End If
+End Sub
+
+Sub LeftTarget_Hit
+    LightSeqFinto.UpdateInterval = 8
+    LightSeqFinto.Play SeqRightOn, 50, 1
+End Sub
+"""
+
+## Una sequenza finta per il motore: griglia 5x5, 5 luci sulla diagonale (una per riga e per colonna, così si vede
+## in che ordine si accendono salendo/scendendo e andando a destra/sinistra).
+func _seq_finta(chiamate: Array, intervallo := 8) -> Dictionary:
+	var luci: Array = []
+	for i in 5:
+		luci.append({"id": "L%d" % i, "cella": [i, i]})
+	return {"nome": "SeqProva", "intervallo": intervallo, "griglia": [5, 5], "centro_griglia": [2, 2],
+		"luci": luci, "chiamate": chiamate}
+
+func _chiamata(anim: String, coda: int, ripeti: int, pausa: int, passo: int) -> Dictionary:
+	return {"sub": "prova", "anim": int(SequenzeLuci.ANIM[anim]), "nome": anim, "coda": coda, "ripeti": ripeti,
+		"pausa": pausa, "intervallo": passo, "momento": "prova"}
+
+## Una chiamata dentro una Sub `<Sequenza>_PlayDone`: non parte con il modo, ma quando la sequenza ha finito.
+func _chiamata_playdone(anim: String, coda: int, ripeti: int, pausa: int, passo: int, riavvii: Array) -> Dictionary:
+	var c := _chiamata(anim, coda, ripeti, pausa, passo)
+	c["playdone"] = true
+	c["riavvii"] = riavvii
+	return c
+
+## Le 5 luci in fila: «1» accesa, «0» spenta, «x» non toccata da nessuna sequenza.
+func _stati(e: SequenzeLuci) -> String:
+	var s := ""
+	for i in 5:
+		var st := e.stato("L%d" % i)
+		s += "x" if st < 0 else str(st)
+	return s
+
+## Gli stati DISTINTI nel tempo (uno ogni volta che cambia qualcosa), avanzando di `passo` ms per volta.
+func _stati_nel_tempo(e: SequenzeLuci, passo: float, n: int) -> Array:
+	var out: Array = []
+	var prec := ""
+	for i in n:
+		e.avanza(passo)
+		var s := _stati(e)
+		if s != prec:
+			out.append(s)
+			prec = s
+	return out
+
+func _motore_con(anim: String, coda: int, ripeti: int, pausa: int, passo: int) -> SequenzeLuci:
+	var e := SequenzeLuci.new()
+	e.prepara([_seq_finta([_chiamata(anim, coda, ripeti, pausa, passo)])])
+	e.avvia_momento("prova")
+	return e
+
+## Confronto passo-passo con quello che fa lightseq.cpp (i valori attesi sono scritti qui sotto, calcolati a mano
+## dalla lettura del sorgente GPLv3+ di VPX, non misurati dal nostro codice).
+func _confronta_stati(ottenuti: Array, attesi: Array, nome: String) -> void:
+	var uguale := ottenuti.size() == attesi.size()
+	if uguale:
+		for i in attesi.size():
+			if str(ottenuti[i]) != str(attesi[i]):
+				uguale = false
+				break
+	controlla(uguale, "%s: accensioni %s (atteso %s)" % [nome, str(ottenuti), str(attesi)])
+
+func _test_sequenze_luci() -> void:
+	# ---------------------------------------------------------------- 1) riconoscimento dal tavolo e dallo script
+	var base := ProjectSettings.globalize_path("user://prova_sequenze_luci")
+	DirAccess.make_dir_recursive_absolute(base.path_join("parts"))
+	DirAccess.make_dir_recursive_absolute(base.path_join("collections"))
+	var f := FileAccess.open(base.path_join("parts/LightSeqFinto.json"), FileAccess.WRITE)
+	f.store_string('{"$type":"lightseq","collection":"aLights","update_interval":8,"center_x":50.0,"center_y":50.0}')
+	f.close()
+	f = FileAccess.open(base.path_join("collections/aLights.json"), FileAccess.WRITE)
+	f.store_string('{"parts":["L0","L1","L2","L3","L4","PezzoManca"]}')
+	f.close()
+	f = FileAccess.open(base.path_join("script.vbs"), FileAccess.WRITE)
+	f.store_string(_script_finto())
+	f.close()
+	var desc_finto := {"vpx_tavolo": Vector2(100, 100), "inserti": [], "luci_grandi": []}
+	for i in 5:
+		(desc_finto["inserti"] as Array).append({"id": "L%d" % i, "vpx": "L%d" % i,
+			"pos": Vector2(10 + 20 * i, 10) * ImportaVPX.MM})
+	var r := SequenzeScriptVPX.analizza(base, desc_finto)
+	controlla((r["sequenze"] as Array).size() == 1, "sequenze di luci: 1 sequenza trovata nel tavolo finto")
+	var sq: Dictionary = (r["sequenze"] as Array)[0]
+	controlla(str(sq["nome"]) == "LightSeqFinto", "sequenze di luci: nome della sequenza %s" % str(sq.get("nome", "")))
+	controlla((sq["luci"] as Array).size() == 5, "sequenze di luci: 5 luci agganciate (%d)" % (sq["luci"] as Array).size())
+	controlla((sq["non_trovate"] as Array).size() == 1,
+		"sequenze di luci: la luce della raccolta che non è nel tavolo si conta (%d)" % (sq["non_trovate"] as Array).size())
+	controlla(sq["griglia"] == [5, 5] and sq["centro_griglia"] == [2, 2],
+		"sequenze di luci: griglia 5x5 e centro (2,2) come lightseq.cpp (%s, %s)" % [str(sq["griglia"]), str(sq["centro_griglia"])])
+	var ch: Array = sq["chiamate"]
+	controlla(ch.size() == 6, "sequenze di luci: 6 chiamate nello script (%d)" % ch.size())
+	var per_momento := {}
+	for c in ch:
+		per_momento[str(c["momento"])] = int(per_momento.get(str(c["momento"]), 0)) + 1
+	controlla(int(per_momento.get("attesa", 0)) == 4 and int(per_momento.get("tilt", 0)) == 1
+		and int(per_momento.get("effetto", 0)) == 1, "sequenze di luci: momenti attesa=4 tilt=1 effetto=1 (%s)" % str(per_momento))
+	var attese: Array = ch.filter(func(c): return str(c["momento"]) == "attesa")
+	controlla(attese.size() == 4 and str(attese[0]["nome"]) == "SeqBlinking" and int(attese[0]["coda"]) == 0
+		and int(attese[0]["ripeti"]) == 5 and int(attese[0]["pausa"]) == 150 and int(attese[0]["intervallo"]) == 8,
+		"sequenze di luci: «SeqBlinking, , 5, 150» con l'intervallo 8 del tavolo")
+	controlla(attese.size() == 4 and str(attese[1]["nome"]) == "SeqUpOn" and int(attese[1]["coda"]) == 50
+		and int(attese[1]["ripeti"]) == 1, "sequenze di luci: «SeqUpOn, 50, 1»")
+	controlla(attese.size() == 4 and str(attese[2]["nome"]) == "SeqRandom" and int(attese[2]["intervallo"]) == 5
+		and int(attese[2]["pausa"]) == 1000, "sequenze di luci: «SeqRandom, 50, , 1000» con l'intervallo cambiato dallo script")
+	controlla(attese.size() == 4 and str(attese[3]["nome"]) == "SeqAllOff", "sequenze di luci: «SeqAllOff»")
+	var tilt: Array = ch.filter(func(c): return str(c["momento"]) == "tilt")
+	controlla(tilt.size() == 1 and str(tilt[0]["nome"]) == "SeqLeftOn",
+		"sequenze di luci: la chiamata della routine del tilt è «tilt»")
+	var eff: Array = ch.filter(func(c): return str(c["momento"]) == "effetto")
+	controlla(eff.size() == 1 and str(eff[0]["nome"]) == "SeqRightOn",
+		"sequenze di luci: la chiamata di una regola (evento di un pezzo) è «effetto»")
+	# il tavolo senza sequenze resta identico: nessuna chiave, nessun motore, nessuna luce toccata
+	controlla(int(SequenzeScriptVPX.conta({})["sequenze"]) == 0 and SequenzeScriptVPX.riassunto({}).contains("nessuna"),
+		"sequenze di luci: un tavolo senza sequenze non ne ha")
+	# (lo script non esiste: la sequenza resta, con il motivo dichiarato)
+	var r2 := SequenzeScriptVPX.analizza(base.path_join("nonesiste"), desc_finto)
+	controlla((r2["sequenze"] as Array).is_empty(), "sequenze di luci: cartella senza tavolo VPX = nessuna sequenza")
+
+	# ---------------------------------------------------------------- 2) le animazioni, passo per passo
+	# Diagonale di 5 luci: L0 in alto a sinistra … L4 in basso a destra.
+	var down := _stati_nel_tempo(_motore_con("SeqDownOn", 25, 1, 0, 8), 5.0, 300)
+	_confronta_stati(down, ["xxxxx", "1xxxx", "11xxx", "111xx", "1111x", "11111", "01111", "00111", "00011",
+		"00001", "00000", "xxxxx"], "SeqDownOn 25,1")
+	var up := _stati_nel_tempo(_motore_con("SeqUpOn", 50, 1, 0, 8), 5.0, 300)
+	_confronta_stati(up, ["xxxxx", "xxxx1", "xxx11", "xx111", "x1111", "11111", "11110", "11100", "11000",
+		"10000", "00000", "xxxxx"], "SeqUpOn 50,1")
+	var left := _stati_nel_tempo(_motore_con("SeqLeftOn", 50, 1, 0, 8), 5.0, 300)
+	_confronta_stati(left, ["xxxxx", "xxxx1", "xxx11", "xx111", "x1111", "11111", "11110", "11100", "11000",
+		"10000", "00000", "xxxxx"], "SeqLeftOn 50,1")
+	var right := _stati_nel_tempo(_motore_con("SeqRightOn", 50, 1, 0, 5), 5.0, 300)
+	_confronta_stati(right, ["xxxxx", "1xxxx", "11xxx", "111xx", "1111x", "11111", "01111", "00111", "00011",
+		"00001", "00000", "xxxxx"], "SeqRightOn 50,1")
+	# SeqBlinking, , 1, 150 (25 ms per passo): acceso 150 ms, spento 150 ms, una volta sola
+	var blink := _stati_nel_tempo(_motore_con("SeqBlinking", 0, 1, 150, 25), 5.0, 300)
+	_confronta_stati(blink, ["xxxxx", "11111", "00000", "xxxxx"], "SeqBlinking ,1,150")
+	# la stessa cosa ripetuta 2 volte
+	var blink2 := _stati_nel_tempo(_motore_con("SeqBlinking", 0, 2, 150, 25), 5.0, 300)
+	_confronta_stati(blink2, ["xxxxx", "11111", "00000", "11111", "00000", "xxxxx"], "SeqBlinking ,2,150")
+	# SeqAllOn e SeqAllOff: subito, senza entrare in coda (come lightseq.cpp)
+	var e_all := _motore_con("SeqAllOn", 0, 1, 0, 8)
+	controlla(_stati(e_all) == "11111" and e_all.passi == 0 and e_all.in_corso() == 0,
+		"sequenze di luci: SeqAllOn accende subito tutte le luci, senza passi né coda (%s)" % _stati(e_all))
+	var e_off := _motore_con("SeqAllOff", 0, 1, 0, 8)
+	controlla(_stati(e_off) == "00000", "sequenze di luci: SeqAllOff spegne subito tutte le luci")
+	e_off.ferma_momento("prova")
+	controlla(_stati(e_off) == "xxxxx", "sequenze di luci: StopPlay riporta le luci allo stato di prima (le regole)")
+	# SeqRandom: tanti passi quanti «Pause / UpdateInterval» (lightseq.cpp), uguali a parità di seme
+	var rnd1 := SequenzeLuci.new()
+	rnd1.prepara([_seq_finta([_chiamata("SeqRandom", 50, 1, 1000, 10)])])
+	rnd1.avvia_momento("prova")
+	var storia1 := ""
+	for i in 200:
+		rnd1.avanza(10.0)
+		storia1 += _stati(rnd1) + "|"
+	var rnd2 := SequenzeLuci.new()
+	rnd2.prepara([_seq_finta([_chiamata("SeqRandom", 50, 1, 1000, 10)])])
+	rnd2.avvia_momento("prova")
+	var storia2 := ""
+	for i in 200:
+		rnd2.avanza(10.0)
+		storia2 += _stati(rnd2) + "|"
+	controlla(rnd1.passi == 100, "sequenze di luci: SeqRandom con pausa 1000 e passo 10 fa 100 passi (%d)" % rnd1.passi)
+	controlla(storia1 == storia2, "sequenze di luci: SeqRandom ripete uguale con lo stesso seme")
+	controlla(_stati(rnd1) == "xxxxx", "sequenze di luci: finita l'animazione a caso le luci tornano come prima")
+	# una Play si mette IN FILA: la seconda parte quando la prima ha finito
+	var e_coda := SequenzeLuci.new()
+	e_coda.prepara([_seq_finta([_chiamata("SeqDownOn", 0, 1, 0, 8), _chiamata("SeqUpOff", 0, 1, 0, 8)])])
+	e_coda.avvia_momento("prova")
+	var coda := _stati_nel_tempo(e_coda, 5.0, 300)
+	_confronta_stati(coda, ["xxxxx", "1xxxx", "11xxx", "111xx", "1111x", "11111", "11110", "11100", "11000",
+		"10000", "00000", "xxxxx"], "coda di due Play (SeqDownOn poi SeqUpOff)")
+	# StopPlay a metà: le luci tornano come prima e non cambiano più
+	var e_stop := _motore_con("SeqBlinking", 0, 1000, 200, 25)
+	for i in 12:
+		e_stop.avanza(5.0)
+	var prima_stop := _stati(e_stop)
+	e_stop.ferma_momento("prova")
+	var dopo_stop := _stati(e_stop)
+	var passi_stop := e_stop.passi
+	for i in 60:
+		e_stop.avanza(5.0)
+	controlla(prima_stop != "xxxxx" and dopo_stop == "xxxxx" and e_stop.passi == passi_stop and e_stop.in_corso() == 0,
+		"sequenze di luci: StopPlay a metà ferma tutto e le luci tornano come prima (%s → %s)" % [prima_stop, dopo_stop])
+	# ---------------------------------------------------------------- 3) il PASSO è l'update_interval (lightseq.cpp)
+	# lightseq.cpp, SetupTracers: `m_timeNextUpdate = m_time_msec + m_updateRate` all'avvio; UpdateAnimation:
+	# `m_timeNextUpdate += m_updateRate`. Un passo di animazione ogni `update_interval` ms, il primo dopo un
+	# intervallo: 1 s di tempo simulato a 25 ms = 1000/25 = 40 passi (a 10 ms = 100 passi).
+	# Il programma è un SeqRandom con una pausa lunghissima («Pause / UpdateInterval» fotogrammi): non finisce dentro
+	# il secondo, così si contano solo i passi di animazione (la pausa fra due giri non è un passo di animazione).
+	# La chiamata qui NON dichiara un suo intervallo (0): vale l'`update_interval` 25 del pezzo, come in VPX dove
+	# `Play` salva `m_d.m_updateinterval` nella voce di coda.
+	var e_passo := SequenzeLuci.new()
+	e_passo.prepara([_seq_finta([_chiamata("SeqRandom", 10, 1, 100000, 0)], 25)])
+	e_passo.avvia_momento("prova")
+	e_passo.avanza(0.0)                    # l'avvio del programma (non consuma tempo)
+	for i in 50:
+		e_passo.avanza(20.0)               # 50 fotogrammi da 20 ms = 1 s
+	controlla(e_passo.passi == 40, "sequenze di luci: 1 s con intervallo 25 ms = 40 passi (%d)" % e_passo.passi)
+	# ... e con un intervallo DICHIARATO dalla chiamata (10 ms) sono 1000/10 = 100 passi
+	var e_passo2 := SequenzeLuci.new()
+	e_passo2.prepara([_seq_finta([_chiamata("SeqRandom", 10, 1, 100000, 10)], 25)])
+	e_passo2.avvia_momento("prova")
+	e_passo2.avanza(0.0)
+	for i in 50:
+		e_passo2.avanza(20.0)
+	controlla(e_passo2.passi == 100, "sequenze di luci: 1 s con intervallo 10 ms = 100 passi (%d)" % e_passo2.passi)
+	# ---------------------------------------------------------------- 4) `<Seq>_PlayDone`: riparte SOLO quella sequenza
+	# Nel modo attesa partono le due sequenze; A ha una chiamata dentro «SeqA_PlayDone» (riavvii [«SeqA»]) e quando
+	# finisce la coda riparte solo A: VPX chiama la Sub PlayDone DELLA SEQUENZA, non tutte quelle del momento.
+	var seq_a := _seq_finta([_chiamata("SeqBlinking", 0, 1, 25, 25),
+		_chiamata_playdone("SeqBlinking", 0, 1, 25, 25, ["SeqA"])])
+	seq_a["nome"] = "SeqA"
+	var seq_b := _seq_finta([_chiamata("SeqBlinking", 0, 1, 25, 25)])
+	seq_b["nome"] = "SeqB"
+	for q in [seq_a, seq_b]:
+		for c in (q["chiamate"] as Array):
+			c["momento"] = "attesa"
+	var e_pd := SequenzeLuci.new()
+	e_pd.prepara([seq_a, seq_b])
+	for i in 200:
+		e_pd.passo(5.0, true, false)        # 1 s di modo attesa
+	var avvii := {}
+	for v in e_pd.rapporto():
+		avvii[str(v["nome"])] = int(v["avvii"])
+	controlla(int(avvii.get("SeqA", 0)) > 2 and int(avvii.get("SeqB", 0)) == 1,
+		"sequenze di luci: a fine coda riparte solo la sequenza con il PlayDone (%s)" % str(avvii))
+	# tavolo senza sequenze: il motore non fa niente e non tocca nessuna luce
+	var vuoto := SequenzeLuci.new()
+	vuoto.prepara([])
+	vuoto.passo(16.0, true, false)
+	vuoto.passo(16.0, false, true)
+	controlla(not vuoto.ha_sequenze() and vuoto.stato("L0") == -1 and vuoto.passi == 0 and vuoto.prendi_finiti().is_empty(),
+		"sequenze di luci: un tavolo senza sequenze resta identico (motore inerte)")

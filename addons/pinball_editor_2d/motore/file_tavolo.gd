@@ -11,6 +11,14 @@ const REGOLE_BASE := "res://addons/pinball_editor_2d/tavoli/base/regole_tavolo.g
 const LUCI_BASE := "res://addons/pinball_editor_2d/tavoli/base/luci_tavolo.gd"
 
 static func salva(desc: Dictionary, percorso: String) -> Error:
+	# R8C (05/12): i suoni dei pezzi importati da VPX stanno in «suoni/» ACCANTO al tavolo, non dentro il file (che
+	# diventerebbe enorme): qui si copiano solo quelli agganciati a un evento (motore/suoni_pezzi.gd). Per i tavoli
+	# disegnati nell'editor non c'è niente da copiare e non cambia nulla.
+	SuoniPezzi.copia(desc, percorso.get_base_dir())
+	# R8E (05/12): le MUSICHE del tavolo importato (brani suonati in ciclo dallo script) stanno anche loro in «suoni/»
+	# accanto al tavolo: si copiano SOLO i brani agganciati e, se c'è ffmpeg, si ricodificano in OGG mono 22050 Hz
+	# (peso minimo per il Raspberry). Il file scritto prende il nome scritto in desc["musiche"] (es. .ogg).
+	MusichePezzi.copia(desc, percorso.get_base_dir())
 	var dati := {"formato": VERSIONE_FORMATO, "tavolo": desc}
 	# salvataggio sicuro: prima un file temporaneo, poi si sostituisce l'originale (mai un file a metà)
 	var tmp := percorso + ".tmp"

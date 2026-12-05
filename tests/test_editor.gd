@@ -86,11 +86,18 @@ func _ready() -> void:
 	_prova("esporta: senza salvare non si esporta", not qx.esegui({"comando": "esporta", "piattaforma": "linux"})["ok"])
 	# v0.22: progetto Godot completo (in user://, cartella di prova)
 	var cart_g := ProjectSettings.globalize_path("user://prova_godot.pinproj")
+	# R12A: il gioco esportato deve portarsi dietro lo stile del tabellone e le modifiche del tavolo
+	qx.esegui({"comando": "tabellone", "stile": "neon"})
+	qx.esegui({"comando": "tabellone", "modifica": "colori.punti", "valore": Color(0.2, 0.8, 1.0)})
 	qx.salva(cart_g)
 	var rgo := qx.esegui({"comando": "esporta", "piattaforma": "godot"})
 	var dg := str(rgo.get("file", ""))
 	_prova("v0.22 progetto Godot: project.godot, tavolo, LEGGIMI, niente prove né cache", rgo["ok"] and FileAccess.file_exists(dg.path_join("project.godot")) and FileAccess.file_exists(dg.path_join("gioco/tavolo.tavolo")) and FileAccess.file_exists(dg.path_join("LEGGIMI_GODOT.md")) and not DirAccess.dir_exists_absolute(dg.path_join("tests")) and not DirAccess.dir_exists_absolute(dg.path_join(".godot")))
 	_prova("v0.22 progetto Godot: il tavolo si rilegge uguale", FileTavolo.leggi(dg.path_join("gioco/tavolo.tavolo")).get("titolo", "") == qx.desc.get("titolo", "x"))
+	# R12A: nello stesso pacchetto esportato (il gioco che finisce nell'APK) c'è lo stile del tabellone scelto
+	var st_esp := TabelloneStili.per_tavolo(FileTavolo.leggi(dg.path_join("gioco/tavolo.tavolo")))
+	_prova("R12A esportazione: il gioco esportato porta lo stile del tabellone e le modifiche del tavolo",
+		not st_esp.is_empty() and str(st_esp["nome"]) == "Neon" and (st_esp["colori"]["punti"] as Color).is_equal_approx(Color(0.2, 0.8, 1.0)))
 	Esportazione._svuota(cart_g)
 	_prova("esporta: nome del file senza spazi né simboli", Esportazione.nome_file(qx) == "il_mio_tavolo!".validate_filename().replace(" ", "_"))
 	_prova("esporta: i preset del progetto includono il tavolo del gioco", FileAccess.get_file_as_string("res://export_presets.cfg").count("gioco/*") == FileAccess.get_file_as_string("res://export_presets.cfg").count("include_filter=") and FileAccess.get_file_as_string("res://export_presets.cfg").count("gioco/*") >= 4)
@@ -481,8 +488,205 @@ func _ready() -> void:
 	PianiRialzati.genera(g6_desc)
 	var g6_p2: Array = g6_desc["rampe"].map(func(r): return var_to_str(r["punti"]))
 	_prova("G6-G VPX: generare due volte lo stesso tavolo importato dà le stesse quote (la rampa rovesciata non scende più)", g6_p1 == g6_p2)
+	await _prove_r10c()
 	_prove_copertura_vpx()
+	# R8A (03/12): l'importazione da VPX porta i DATI D'AUTORE del tavolo e l'IMMAGINE DI SFONDO del tabellone
+	var r8_dir := ProjectSettings.globalize_path("user://prova_vpx_r8a")
+	DirAccess.make_dir_recursive_absolute(r8_dir.path_join("parts"))
+	DirAccess.make_dir_recursive_absolute(r8_dir.path_join("images"))
+	var r8_sc := func(n: String, d: Dictionary) -> void:
+		var r8f := FileAccess.open(r8_dir.path_join(n), FileAccess.WRITE)
+		r8f.store_string(JSON.stringify(d))
+		r8f.close()
+	r8_sc.call("manifest.json", {"$type": "manifest", "name": "Tavolo con autore"})
+	r8_sc.call("table.json", {"$type": "table", "left": 0, "top": 0, "right": 952, "bottom": 2162,
+		"table_name": "Tavolo Prova", "author": "Pinco Pallo, Tizia", "table_version": "2.4", "release_date": "01.02.2023",
+		"author_email": "pinco@example.org", "web_site": "https://example.org", "description": "Descrizione vera del tavolo.",
+		"rules": "", "blurb": "", "notes_text": "", "date_saved": "Sat Nov 28 13:55:18 2026",
+		"backdrop_image_0": "Backdropx", "backdrop_image_1": "<None>", "backdrop_image_2": "", "color_backdrop": 0})
+	r8_sc.call("parts/LeftFlipper.json", {"$type": "flipper", "center": {"x": 278, "y": 1803}, "flipper_radius_max": 130, "base_radius": 21.5})
+	r8_sc.call("parts/RightFlipper.json", {"$type": "flipper", "center": {"x": 596, "y": 1803}, "flipper_radius_max": 130, "base_radius": 21.5})
+	# il tavolo nomina «Backdropx», il file si chiama «bAckdropX.png» (nei pack veri le maiuscole non combaciano mai):
+	# 2600 px di lato lungo, da ridurre a 1024 (R8D: sfondo VPX; gli altri tabelloni restano a 2048)
+	var r8_img := Image.create(2600, 100, false, Image.FORMAT_RGBA8)
+	r8_img.fill(Color(0.3, 0.5, 0.8))
+	r8_img.save_png(r8_dir.path_join("images/bAckdropX.png"))
+	var r8_q := ProgettoEditor.new()
+	var r8_r := r8_q.esegui({"comando": "importa_vpx", "file": r8_dir})
+	var r8_a: Dictionary = r8_q.desc.get("attribuzione", {})
+	_prova("R8A dati d'autore: nome, autore, versione, data, e-mail, sito e descrizione salvati nel tavolo (%s)" % str(r8_a.keys()),
+		r8_r["ok"] and str(r8_a.get("nome", "")) == "Tavolo Prova" and str(r8_a.get("autori", "")) == "Pinco Pallo, Tizia"
+		and str(r8_a.get("versione", "")) == "2.4" and str(r8_a.get("data", "")) == "01.02.2023"
+		and str(r8_a.get("email", "")) == "pinco@example.org" and str(r8_a.get("sito", "")) == "https://example.org"
+		and str(r8_a.get("descrizione", "")) == "Descrizione vera del tavolo." and str(r8_a.get("file", "")) == "prova_vpx_r8a")
+	_prova("R8A dati d'autore: i campi VUOTI non entrano nella sezione (niente testo inventato)",
+		not r8_a.has("regole") and not r8_a.has("blurb") and not r8_a.has("note"))
+	_prova("R8A dati d'autore: frase dei crediti «%s»" % str(r8_a.get("riga", "")),
+		str(r8_a.get("riga", "")) == "Tavolo originale: Tavolo Prova di Pinco Pallo, Tizia (v2.4)")
+	_prova("R8A dati d'autore: la frase e i recapiti finiscono nel diario dell'importazione",
+		"Tavolo originale: Tavolo Prova di Pinco Pallo, Tizia (v2.4)" in str(r8_r.get("messaggio", ""))
+		and "pinco@example.org" in str(r8_r.get("messaggio", "")) and "https://example.org" in str(r8_r.get("messaggio", "")))
+	_prova("R8A dati d'autore: le proprietà del tavolo (comando «stato») dicono di chi è il tavolo",
+		"Tavolo originale: Tavolo Prova di Pinco Pallo, Tizia (v2.4)" in r8_q.esegui({"comando": "stato"})["messaggio"])
+	# crediti del gioco: prima pagina della schermata CREDITI
+	var r8_v := Vista2D.new()
+	r8_v.desc = r8_q.desc
+	var r8_menu := MenuGioco.new()
+	r8_menu.vista = r8_v
+	_prova("R8A crediti del gioco: la prima pagina dei crediti è «Tavolo originale: …» con e-mail e sito",
+		r8_menu._pagina_attribuzione().begins_with("Tavolo originale: Tavolo Prova di Pinco Pallo, Tizia (v2.4)")
+		and "pinco@example.org" in r8_menu._pagina_attribuzione() and str(r8_menu._pagine_crediti()[0]).begins_with("Tavolo originale:"))
+	r8_v.queue_free()
+	r8_menu.queue_free()
+	# sfondo del tabellone: l'immagine del pack entra nel progetto ridotta a 1024 px (R8D) e va SOTTO le scritte, col velo
+	var r8_tb: Dictionary = r8_q.desc.get("tabellone", {})
+	var r8_png := Marshalls.base64_to_raw(str(r8_q.desc.get("immagini", {}).get("tabellone_vpx", "")))
+	var r8_imm := Image.new()
+	r8_imm.load_png_from_buffer(r8_png)
+	_prova("R8A/R8D sfondo del tabellone: immagine del pack importata (lato lungo %d px, massimo 1024) e messa nel tabellone" % maxi(r8_imm.get_width(), r8_imm.get_height()),
+		r8_r["ok"] and str(r8_tb.get("immagine", "")) == "tabellone_vpx" and maxi(r8_imm.get_width(), r8_imm.get_height()) == 1024
+		and is_equal_approx(float(r8_tb.get("velo", 0.0)), 0.55) and is_equal_approx(float(r8_tb.get("taglio", 0.0)), 0.5))
+	# R8D: il limite ridotto vale SOLO per lo sfondo preso da VPX. Un tabellone scelto a mano (immagine o .directb2s)
+	# passa da metti() senza `lato` e resta a 2048 px, come prima: nessun cambio per gli altri tabelloni.
+	var r8_mano := Image.create(2600, 100, false, Image.FORMAT_RGBA8)
+	var r8_mano_desc := {}
+	var r8_mano_r := ImportaTabellone.metti(r8_mano_desc, r8_mano, "prova", "tabellone_img", -1.0)
+	var r8_mano_imm := Image.new()
+	r8_mano_imm.load_png_from_buffer(Marshalls.base64_to_raw(str((r8_mano_desc.get("immagini", {}) as Dictionary).get("tabellone_img", ""))))
+	_prova("R8D tabellone scelto a mano: resta a 2048 px (il limite 1024 è solo per lo sfondo importato da VPX), lato lungo %d px" % maxi(r8_mano_imm.get_width(), r8_mano_imm.get_height()),
+		r8_mano_r["ok"] and maxi(r8_mano_imm.get_width(), r8_mano_imm.get_height()) == 2048
+		and not (r8_mano_desc.get("tabellone", {}) as Dictionary).has("velo"))
+	_prova("R8A velo del tabellone: quello di sempre (0,35) se il tavolo non lo sceglie, altrimenti il suo",
+		is_equal_approx(Hud.velo_di({"tabellone": {}}), 0.35) and is_equal_approx(Hud.velo_di({"tabellone": {"velo": 0.55}}), 0.55))
+	_prova("R8A velo del tabellone: si cambia con un comando (come col mouse)",
+		r8_q.esegui({"comando": "tabellone", "velo": 0.3})["ok"] and is_equal_approx(Hud.velo_di(r8_q.desc), 0.3))
+	_prova("R8A sfondo del tabellone: togliendo l'immagine si toglie anche la chiave «tabellone_vpx» (niente immagini orfane)",
+		r8_q.esegui({"comando": "tabellone", "togli_immagine": true})["ok"]
+		and not r8_q.desc.get("immagini", {}).has("tabellone_vpx") and not str(r8_q.desc.get("tabellone", {}).get("immagine", "")) != "")
+	# tavolo SENZA dati d'autore e SENZA sfondo (come il pilota: «<None>»), ma con un colore di sfondo suo
+	var r8v_dir := ProjectSettings.globalize_path("user://prova_vpx_r8a_vuoto")
+	DirAccess.make_dir_recursive_absolute(r8v_dir.path_join("parts"))
+	var r8v_sc := func(n: String, d: Dictionary) -> void:
+		var r8vf := FileAccess.open(r8v_dir.path_join(n), FileAccess.WRITE)
+		r8vf.store_string(JSON.stringify(d))
+		r8vf.close()
+	r8v_sc.call("manifest.json", {"$type": "manifest", "name": "Tavolo senza dati"})
+	r8v_sc.call("table.json", {"$type": "table", "left": 0, "top": 0, "right": 952, "bottom": 2162,
+		"table_name": "", "author": "", "table_version": "", "release_date": "", "author_email": "", "web_site": "",
+		"description": "", "rules": "", "blurb": "", "notes_text": "", "date_saved": "Sat Nov 28 13:55:18 2026",
+		"backdrop_image_0": "<None>", "backdrop_image_1": "<None>", "backdrop_image_2": "<None>", "color_backdrop": 65535})
+	r8v_sc.call("parts/LeftFlipper.json", {"$type": "flipper", "center": {"x": 278, "y": 1803}, "flipper_radius_max": 130, "base_radius": 21.5})
+	r8v_sc.call("parts/RightFlipper.json", {"$type": "flipper", "center": {"x": 596, "y": 1803}, "flipper_radius_max": 130, "base_radius": 21.5})
+	var r8v_q := ProgettoEditor.new()
+	var r8v_r := r8v_q.esegui({"comando": "importa_vpx", "file": r8v_dir})
+	_prova("R8A tavolo senza dati d'autore: nessuna sezione d'attribuzione e nessuna pagina in più nei crediti",
+		r8v_r["ok"] and not r8v_q.desc.has("attribuzione") and ImportaVPX.riga_attribuzione({}) == ""
+		and str(r8v_r.get("messaggio", "")).find("Tavolo originale") < 0)
+	_prova("R8A tavolo senza immagine di sfondo: il tabellone prende il colore del tavolo (color_backdrop), niente immagine",
+		not str(r8v_q.desc.get("tabellone", {}).get("immagine", "")) != "" and r8v_q.desc.get("tabellone", {}).get("colore_fondo") is Color
+		and (r8v_q.desc["tabellone"]["colore_fondo"] as Color).is_equal_approx(Color8(255, 255, 0)))
+	# il pilota vero (nessun tabellone impostato): il tabellone resta quello di sempre
+	var vuoto := ProgettoEditor.new()
+	vuoto.esegui({"comando": "nuovo", "modello": "base", "nome": "Senza sfondo"})
+	_prova("R8A tavolo disegnato nell'editor: tabellone di sempre (nessuna immagine, nessun colore, velo 0,35)",
+		not vuoto.desc.has("attribuzione") and not str(vuoto.desc.get("tabellone", {}).get("immagine", "")) != ""
+		and not vuoto.desc.get("tabellone", {}).has("colore_fondo") and is_equal_approx(Hud.velo_di(vuoto.desc), 0.35))
+	# ================================================================ R8G (06/12): TESTO DELL'AUTORE E RIQUADRI DI TESTO
+	# 1) TESTO PULITO: righe di Windows, RTF, tag HTML. Il testo dell'autore si tiene, i comandi si buttano.
+	_prova("R8G testo: le righe di Windows («\\r\\n») diventano righe normali",
+		ImportaVPX.testo_pulito("prima riga\r\nseconda riga\r\n") == "prima riga\nseconda riga")
+	_prova("R8G testo: righe vuote in più ridotte a una, spazi in fondo riga tolti, rientranze in testa tenute",
+		ImportaVPX.testo_pulito("a   \r\n\r\n\r\n\r\n  b") == "a\n\n  b")
+	var r8g_rtf := "{\\rtf1\\ansi\\deff0{\\fonttbl{\\f0 Arial;}}{\\colortbl;\\red0;}\\f0\\b Regole\\b0  del tavolo\\par Tira la pallina\\tab e vinci.\\par}"
+	var r8g_rtf_ok := ImportaVPX.testo_pulito(r8g_rtf)
+	_prova("R8G testo: RTF → resta il testo, via i comandi e la tabella dei font («%s»)" % r8g_rtf_ok.replace("\n", " / "),
+		r8g_rtf_ok.contains("Regole del tavolo") and r8g_rtf_ok.contains("Tira la pallina") and r8g_rtf_ok.contains("e vinci.")
+		and not r8g_rtf_ok.contains("\\") and not r8g_rtf_ok.contains("{") and not r8g_rtf_ok.contains("Arial"))
+	var r8g_html := ImportaVPX.testo_pulito("Regole <b>importanti</b>:<br>colpisci i <i>bumper</i> con 5 < 10 colpi.")
+	_prova("R8G testo: tag HTML finti via, il testo resta e un «<» normale non si tocca («%s»)" % r8g_html.replace("\n", " / "),
+		r8g_html == "Regole importanti:\ncolpisci i bumper con 5 < 10 colpi.")
+	_prova("R8G testo: un testo normale resta identico (nessun cambio per i tavoli già a posto)",
+		ImportaVPX.testo_pulito("Descrizione vera del tavolo.") == "Descrizione vera del tavolo."
+		and ImportaVPX.testo_pulito("") == "" and ImportaVPX.testo_pulito("   \n ") == "")
+	# 2) PACK VERO (finto): descrizione con righe di Windows, regole in RTF, un riquadro di testo riempito dallo script e
+	# uno con un testo suo. Niente dati inventati: si leggono i campi di table.json come per ogni tavolo.
+	var r8g_dir := ProjectSettings.globalize_path("user://prova_vpx_r8g")
+	DirAccess.make_dir_recursive_absolute(r8g_dir.path_join("parts"))
+	var r8g_sc := func(n: String, d: Dictionary) -> void:
+		var fg := FileAccess.open(r8g_dir.path_join(n), FileAccess.WRITE)
+		fg.store_string(JSON.stringify(d))
+		fg.close()
+	r8g_sc.call("manifest.json", {"$type": "manifest", "name": "Tavolo con regole"})
+	r8g_sc.call("table.json", {"$type": "table", "left": 0, "top": 0, "right": 952, "bottom": 2162,
+		"table_name": "Tavolo con regole", "author": "Pinco Pallo", "table_version": "1.1", "release_date": "",
+		"author_email": "", "web_site": "", "blurb": "", "notes_text": "",
+		"description": "Prima riga della descrizione.\r\nSeconda riga.",
+		"rules": "{\\rtf1\\ansi{\\fonttbl{\\f0 Verdana;}}\\f0\\b Regole:\\b0  tira la pallina\\par e colpisci i bumper.\\par}",
+		"date_saved": "Sat Nov 28 13:55:18 2026", "backdrop_image_0": "<None>", "color_backdrop": 0})
+	r8g_sc.call("parts/LeftFlipper.json", {"$type": "flipper", "center": {"x": 278, "y": 1803}, "flipper_radius_max": 130, "base_radius": 21.5})
+	r8g_sc.call("parts/RightFlipper.json", {"$type": "flipper", "center": {"x": 596, "y": 1803}, "flipper_radius_max": 130, "base_radius": 21.5})
+	r8g_sc.call("parts/Textbox001.json", {"$type": "textbox", "text": "", "position": {"x": 400, "y": 300}})
+	r8g_sc.call("parts/Textbox002.json", {"$type": "textbox", "text": "TILT!", "position": {"x": 400, "y": 500}})
+	var r8g_q := ProgettoEditor.new()
+	var r8g_r := r8g_q.esegui({"comando": "importa_vpx", "file": r8g_dir})
+	var r8g_a: Dictionary = r8g_q.desc.get("attribuzione", {})
+	_prova("R8G importazione: descrizione e regole dell'autore nel tavolo, pulite (righe normali, senza comandi RTF)",
+		r8g_r["ok"] and str(r8g_a.get("descrizione", "")) == "Prima riga della descrizione.\nSeconda riga."
+		and str(r8g_a.get("regole", "")).begins_with("Regole: tira la pallina") and not str(r8g_a.get("regole", "")).contains("\\"))
+	_prova("R8G diario: dice che il testo è stato ripulito (%s)" % str(r8g_r.get("testi_ripuliti", [])),
+		"Testo ripulito dai comandi RTF/HTML: regole" in str(r8g_r.get("messaggio", ""))
+		and (r8g_r.get("testi_ripuliti", []) as Array) == ["regole"])
+	_prova("R8G diario: il riquadro di testo riempito dallo script è contato e non importato",
+		"1 riquadro di testo riempito dallo script: non importato" in str(r8g_r.get("messaggio", ""))
+		and int(r8g_r.get("riquadri_script", 0)) == 1 and int(r8g_r.get("riquadri_scritti", 0)) == 1
+		and "1 riquadro di testo con un testo fisso: non importato" in str(r8g_r.get("messaggio", "")))
+	# 3) RILETTURA: salvato e riaperto, il testo dell'autore resta lo stesso (righe nuove comprese)
+	var r8g_sal := ProjectSettings.globalize_path("user://prova_vpx_r8g_salvato/tavolo.pinproj")
+	DirAccess.make_dir_recursive_absolute(r8g_sal)
+	var r8g_s_sal := r8g_q.esegui({"comando": "salva", "cartella": r8g_sal})
+	var r8g_ri := ProgettoEditor.new()
+	var r8g_s_ri := r8g_ri.apri(r8g_sal)
+	_prova("R8G rilettura: descrizione e regole dell'autore tornano uguali dopo il salvataggio e la riapertura (%s | %s)" % [
+		str(r8g_s_sal.get("messaggio", "")) if r8g_s_sal.has("messaggio") else "salvato", str(r8g_s_ri.get("messaggio", "")) if r8g_s_ri.has("messaggio") else "riaperto"],
+		bool(r8g_s_sal["ok"]) and bool(r8g_s_ri["ok"])
+		and var_to_str(r8g_ri.desc.get("attribuzione", {})) == var_to_str(r8g_a))
+	# 4) GIOCO: le regole dell'autore sono una pagina dei CREDITI (scorrimento e carattere del menu, nessun font del
+	# tavolo); le voci del menu non cambiano (la pagina si legge con AVANTI ▶ dentro i crediti).
+	var r8g_v := Vista2D.new()
+	r8g_v.desc = r8g_q.desc
+	var r8g_menu := MenuGioco.new()
+	r8g_menu.vista = r8g_v
+	var r8g_pag := r8g_menu._pagine_crediti()
+	_prova("R8G gioco: nei crediti la pagina d'attribuzione, poi descrizione e regole dell'autore",
+		r8g_pag.size() >= 3 and str(r8g_pag[0]).begins_with("Tavolo originale:")
+		and str(r8g_pag[1]).begins_with("DESCRIZIONE DEL TAVOLO") and str(r8g_pag[2]).begins_with("REGOLE DEL TAVOLO")
+		and "tira la pallina" in str(r8g_pag[2]) and "Seconda riga." in str(r8g_pag[1]))
+	var r8g_v2 := Vista2D.new()
+	r8g_v2.desc = r8v_q.desc                          # tavolo senza dati d'autore (niente testi da leggere)
+	var r8g_menu2 := MenuGioco.new()
+	r8g_menu2.vista = r8g_v2
+	_prova("R8G gioco: tavolo senza testi dell'autore → nessuna pagina in più nei crediti",
+		r8g_menu2._pagine_testi_autore().is_empty())
+	r8g_v2.queue_free()
+	r8g_menu2.queue_free()
+	r8g_v.queue_free()
+	r8g_menu.queue_free()
+	# 5) LICENZE: i testi dell'autore non sono file da dichiarare: restano dentro l'attribuzione (fonte «tavolo») e il
+	# registro licenze non cambia (nessuna riga in più, nessun avviso in più).
+	var r8g_lp := ProgettoEditor.new()
+	r8g_lp.esegui({"comando": "nuovo", "modello": "base", "nome": "Testi"})
+	var r8g_lp_asset := r8g_lp.asset_usati().size()
+	var r8g_lp_prob := (LicenzeProgetto.verifica(r8g_lp)["problemi"] as Array).size()
+	r8g_lp.desc["attribuzione"] = {"nome": "Tavolo Finto", "autori": "Tizio Caio", "riga": "Tavolo originale: Tavolo Finto di Tizio Caio",
+		"descrizione": "descrizione dell'autore", "regole": "regole dell'autore"}
+	_prova("R8G licenze: i testi dell'autore non aggiungono file al registro né problemi alla verifica",
+		r8g_lp.asset_usati().size() == r8g_lp_asset and (LicenzeProgetto.verifica(r8g_lp)["problemi"] as Array).size() == r8g_lp_prob)
+	_prove_ritorni()
 	_prove_motore_fisico()
+	_prove_suoni_pezzi()
+	_prove_musiche()
+	_prove_sequenze_luci()
+	_prove_regole_vpx()
 	_prove_pallina_nascosta()
 	# v0.34: grafica cotta da VPX (cottura finta scritta qui: vista dall'alto, 1 unità VPX = 0,5 px, spostata di 10 px)
 	var ck_dir := ProjectSettings.globalize_path("user://prova_cottura_2d")
@@ -766,6 +970,136 @@ func _ready() -> void:
 	qe.esegui({"comando": "tabellone", "altezza": 100})
 	_prova("v0.21 tabellone piccolo", Hud.altezza_di(qe.desc) == 100.0 and Hud.altezza_di({}) == 150.0)
 	_prova("v0.21 menu: scelta font predefinito", qe.esegui({"comando": "imposta_menu", "campo": "font", "valore": "serif"})["ok"] and qe.desc["menu"]["font"] == "serif")
+	# R12A (09/12/2026): STILI (bozze) del tabellone come DATI scelti dall'editor, con le modifiche sopra lo stile
+	var qr := ProgettoEditor.new()
+	qr.esegui({"comando": "nuovo", "modello": "base", "nome": "Stili"})
+	var nomi_st := TabelloneStili.nomi()
+	_prova("R12A almeno 8 stili di tabellone diversi (bozze pronte)", nomi_st.size() >= 8 and nomi_st.size() == TabelloneStili.STILI.size())
+	_prova("R12A tavolo senza stile: il tabellone è quello di sempre (niente stile da applicare)",
+		TabelloneStili.per_tavolo(qr.desc).is_empty() and TabelloneStili.stile_di(qr.desc) == "")
+	_prova("R12A stile sconosciuto rifiutato", not qr.esegui({"comando": "tabellone", "stile": "non_esiste"})["ok"] and TabelloneStili.stile_di(qr.desc) == "")
+	_prova("R12A modifica sopra lo stile rifiutata quando non c'è uno stile", not qr.esegui({"comando": "tabellone", "modifica": "colori.punti", "valore": Color.RED})["ok"])
+	var tutti_ok := true
+	var effetti_ok := true
+	for nome in nomi_st:
+		var r_st := qr.esegui({"comando": "tabellone", "stile": str(nome)})
+		var st := TabelloneStili.per_tavolo(qr.desc)
+		tutti_ok = tutti_ok and bool(r_st["ok"]) and not st.is_empty() and str(st["nome"]) == TabelloneStili.nome_esteso(str(nome))
+		if str(st["effetto"]) != "nessuno":
+			var img := TabelloneStili.immagine_punti("1.234.560", st)
+			effetti_ok = effetti_ok and img != null and img.get_width() > 100 and img.get_height() > 20
+	_prova("R12A ogni stile si applica al tavolo senza errori (%d stili)" % nomi_st.size(), tutti_ok)
+	_prova("R12A ogni effetto (punti, segmenti, alone) prepara la sua immagine del punteggio", effetti_ok)
+	qr.esegui({"comando": "tabellone", "stile": "matrice"})
+	var st_m := TabelloneStili.per_tavolo(qr.desc)
+	_prova("R12A stile scelto nel tavolo: «Matrice a punti (arancione)»",
+		TabelloneStili.stile_di(qr.desc) == "matrice" and str(st_m["nome"]) == "Matrice a punti (arancione)")
+	_prova("R12A modifica con un campo inesistente rifiutata", not qr.esegui({"comando": "tabellone", "modifica": "colori.boh", "valore": Color.RED})["ok"])
+	var fondo_prima: Color = st_m["colori"]["fondo"]
+	var r_mod := qr.esegui({"comando": "tabellone", "modifica": "colori.punti", "valore": Color(0.1, 0.9, 0.4)})
+	var st_mod := TabelloneStili.per_tavolo(qr.desc)
+	var mod := TabelloneStili.modifiche_di(qr.desc)
+	_prova("R12A modifica sopra lo stile: in «modifiche» finisce solo il valore cambiato, il resto è della bozza",
+		bool(r_mod["ok"]) and mod.size() == 1 and (mod["colori.punti"] as Color).is_equal_approx(Color(0.1, 0.9, 0.4))
+		and (st_mod["colori"]["punti"] as Color).is_equal_approx(Color(0.1, 0.9, 0.4))
+		and (st_mod["colori"]["fondo"] as Color).is_equal_approx(fondo_prima))
+	qr.esegui({"comando": "tabellone", "modifica": "pezzi.punti.corpo", "valore": 70})
+	qr.esegui({"comando": "tabellone", "modifica": "pezzi.punti.y", "valore": 12})
+	var st_p := TabelloneStili.per_tavolo(qr.desc)
+	_prova("R12A grandezza e posizione di un pezzo cambiate sopra lo stile",
+		int(st_p["pezzi"]["punti"]["corpo"]) == 70 and is_equal_approx(Vector2(st_p["pezzi"]["punti"]["pos"]).y, 12.0))
+	qr.esegui({"comando": "tabellone", "modifica": "effetto", "valore": "segmenti"})
+	qr.esegui({"comando": "tabellone", "modifica": "font.punti", "valore": "serif"})
+	_prova("R12A effetto e font dei punti cambiati sopra lo stile",
+		str(TabelloneStili.per_tavolo(qr.desc)["effetto"]) == "segmenti" and str(TabelloneStili.per_tavolo(qr.desc)["font"]["punti"]) == "serif")
+	qr.esegui({"comando": "annulla"})
+	_prova("R12A annulla: torna il font della bozza", str(TabelloneStili.per_tavolo(qr.desc)["font"]["punti"]) == "sans")
+	qr.esegui({"comando": "ripristina"})
+	_prova("R12A ripristina: torna il font scelto", str(TabelloneStili.per_tavolo(qr.desc)["font"]["punti"]) == "serif")
+	var n_mod := TabelloneStili.modifiche_di(qr.desc).size()
+	var r_orig := qr.esegui({"comando": "tabellone", "stile_originale": true})
+	_prova("R12A «torna allo stile originale» toglie le modifiche e lascia lo stile scelto",
+		bool(r_orig["ok"]) and n_mod > 0 and TabelloneStili.modifiche_di(qr.desc).is_empty() and TabelloneStili.stile_di(qr.desc) == "matrice")
+	qr.esegui({"comando": "annulla"})
+	_prova("R12A «torna allo stile originale» si annulla come gli altri comandi", TabelloneStili.modifiche_di(qr.desc).size() == n_mod)
+	var dir_st := ProjectSettings.globalize_path("user://test_editor/stili.pinproj")
+	DirAccess.make_dir_recursive_absolute(dir_st)
+	qr.salva(dir_st)
+	var qr2 := ProgettoEditor.new()
+	var ap_st := bool(qr2.apri(dir_st)["ok"])
+	_prova("R12A stile e modifiche si salvano nel tavolo e si riaprono uguali",
+		ap_st and TabelloneStili.stile_di(qr2.desc) == "matrice"
+		and var_to_str(TabelloneStili.modifiche_di(qr2.desc)) == var_to_str(TabelloneStili.modifiche_di(qr.desc)))
+	qr2.esegui({"comando": "tabellone", "stile": ""})
+	_prova("R12A tornando a «nessuno stile» il tavolo non ha più stile né modifiche",
+		TabelloneStili.per_tavolo(qr2.desc).is_empty() and not qr2.desc["tabellone"].has("stile") and not qr2.desc["tabellone"].has("modifiche"))
+	# R12A: il tabellone vero (Hud) con ogni stile, e quanto costa a fotogramma in partita (headless)
+	var tav_r := TavoloFisico.new(LayoutBase.descrizione())
+	var reg_r := RegoleBase.new()
+	add_child(reg_r)
+	reg_r.collega(tav_r)
+	reg_r.salva_record = false
+	reg_r.stato = RegoleBase.GIOCO
+	reg_r.punti = 1234560
+	reg_r.pallina = 2
+	reg_r.palline_max = 3
+	reg_r.moltiplicatore = 2
+	var hud0 := Hud.new()
+	add_child(hud0)
+	hud0.prepara(reg_r)
+	hud0._process(1.0 / 60.0)
+	var largo_hud := get_viewport().get_visible_rect().size.x
+	var oggi_ok := hud0._stile.is_empty() and hud0._punti_img == null and hud0._record == null and hud0._cornice == null
+	oggi_ok = oggi_ok and is_equal_approx(Vector2(hud0._punti.position).y, 4.0)
+	oggi_ok = oggi_ok and is_equal_approx(Vector2(hud0._punti.position).x, (largo_hud - 720.0) * 0.5)
+	oggi_ok = oggi_ok and hud0._punti.text == "1.234.560"
+	_prova("R12A senza stile il tabellone vero è quello di sempre (punti in alto, nessun pezzo aggiunto)", oggi_ok)
+	remove_child(hud0)
+	hud0.free()
+	var costi := PackedStringArray()
+	var vestiti_ok := true
+	var senza_rifare_ok := true
+	for nome in nomi_st:
+		var d_st := LayoutBase.descrizione()
+		d_st["tabellone"] = {"stile": str(nome)}
+		tav_r.d = d_st
+		reg_r.punti = 1234560
+		var hud := Hud.new()
+		add_child(hud)
+		hud.prepara(reg_r)
+		var st_h := TabelloneStili.per_tavolo(d_st)
+		hud._process(1.0 / 60.0)
+		vestiti_ok = vestiti_ok and not hud._stile.is_empty()
+		vestiti_ok = vestiti_ok and is_equal_approx(Vector2(hud._punti.position).y, Vector2(st_h["pezzi"]["punti"]["pos"]).y)
+		vestiti_ok = vestiti_ok and is_equal_approx(Vector2(hud._info.position).y, Vector2(st_h["pezzi"]["pallina"]["pos"]).y)
+		vestiti_ok = vestiti_ok and hud._record != null
+		if str(st_h["effetto"]) == "nessuno":
+			vestiti_ok = vestiti_ok and hud._punti_img == null and hud._punti.text == "1.234.560"
+		else:
+			vestiti_ok = vestiti_ok and hud._punti_img != null and hud._punti_img.texture != null
+		if int(st_h["cornice"]["spessore"]) > 0:
+			vestiti_ok = vestiti_ok and hud._cornice != null
+		var t0 := Time.get_ticks_usec()
+		for i in 240:
+			hud._process(1.0 / 60.0)
+		var us := float(Time.get_ticks_usec() - t0) / 240.0
+		costi.append("%s=%.4f" % [str(nome), us / 1000.0])
+		if str(st_h["effetto"]) != "nessuno":
+			senza_rifare_ok = senza_rifare_ok and hud._effetti_fatti == 1
+		# caso peggiore: il punteggio cambia a ogni fotogramma (in partita succede solo quando si segna)
+		var t1 := Time.get_ticks_usec()
+		for i in 60:
+			reg_r.punti = 1234560 + i * 1111
+			hud._process(1.0 / 60.0)
+		costi.append("%s+cambio=%.4f" % [str(nome), float(Time.get_ticks_usec() - t1) / 60.0 / 1000.0])
+		remove_child(hud)
+		hud.free()
+	reg_r.punti = 1234560
+	print("TABELLONE_COSTO ms_per_fotogramma (headless): ", " ".join(costi))
+	_prova("R12A ogni stile veste il tabellone vero (posizioni, record, cornice, cifre dai dati)", vestiti_ok)
+	_prova("R12A gli effetti si preparano una volta e mai a ogni fotogramma (240 fotogrammi = 1 immagine)", senza_rifare_ok)
+	remove_child(reg_r)
+	reg_r.free()
 	# libreria
 	var rz := qe.esegui({"comando": "elemento_da_immagine", "file": f_img, "categoria": "bumper", "pos": [400, 300]})
 	qe.esegui({"comando": "imposta", "id": rz["id"], "campo": "forza", "valore": 1100.0})
@@ -1233,6 +1567,25 @@ func _prove_copertura_vpx() -> void:
 	_prova("v0.35 magneti: magnete acceso dalla ROM (solenoide) dichiarato da fare, mai ignorato (%s)" % str(mg_r["magneti_da_fare"]),
 		(mg_r["magneti_da_fare"] as Array).size() == 1 and "solenoide" in str(mg_r["magneti_da_fare"][0])
 		and mg_desc["campi"].filter(func(c): return c["id"] == "magnete_mb")[0]["presa_centro"] == true)
+	# R11B (09/12/2026): piatto rotante dello script (cvpmTurntable), riconosciuto per qualsiasi tavolo
+	mg_w.call("parts/Gira.json", JSON.stringify({"$type": "trigger", "center": {"x": 500, "y": 900}, "radius": 95}))
+	mg_w.call("parts/GiraSens.json", JSON.stringify({"$type": "trigger", "center": {"x": 300, "y": 300}, "radius": 25}))
+	mg_w.call("parts/GiraTim.json", JSON.stringify({"$type": "timer", "timer_interval": 800}))
+	mg_w.call("script.vbs", "Set p = New cvpmTurntable\r\n\tWith p\r\n\t\t.InitTurntable Gira, 10\r\n\t\t.SpinDown = 10\r\n\t\t.CreateEvents \"gira\"\r\n\tEnd With\r\nSub Table1_Init()\r\n\tp.MotorOn = True\r\nEnd Sub\r\nSet q = New cvpmTurntable\r\nq.InitTurntable Gira, 6\r\nq.SpinCW = 0\r\nSub GiraSens_Hit()\r\n\tq.MotorOn = 1 : GiraTim.Enabled = 1\r\nEnd Sub\r\nSub GiraTim_Timer()\r\n\tGiraTim.Enabled = 0 : q.MotorOn = 0\r\nEnd Sub\r\n")
+	var tt_desc := {"vpx_pack": mg_dir, "sensori": [{"id": "girasens", "vpx": "GiraSens", "pos": Vector2.ZERO}],
+		"muri": [], "decorazioni": [], "campi": []}
+	var tt_r := MeccanicheScriptVPX.applica(tt_desc)
+	var tt_p: Array = tt_desc["campi"].filter(func(c): return c["id"] == "gira_p")
+	var tt_q: Array = tt_desc["campi"].filter(func(c): return c["id"] == "gira_q")
+	_prova("R11B piatto rotante: piatto sempre acceso dal codice di inizio del tavolo, 10 di velocità, 10 di salita e di discesa, raggio del sensore (%s)" % str(tt_p),
+		tt_r["piatti"] == 2 and tt_p.size() == 1 and tt_p[0]["tipo"] == "gira" and bool(tt_p[0]["acceso"])
+		and is_equal_approx(float(tt_p[0]["velocita"]), 10.0) and is_equal_approx(float(tt_p[0]["accel"]), 10.0)
+		and is_equal_approx(float(tt_p[0]["accel_giu"]), 10.0) and is_equal_approx(float(tt_p[0]["senso"]), 1.0)
+		and absf(float(tt_p[0]["raggio"]) - 95.0 * ImportaVPX.MM) < 0.01
+		and (tt_p[0]["accendi_con"] as Array).is_empty())
+	var tt_q_ok: bool = tt_q.size() == 1 and tt_q[0]["accendi_con"] == ["girasens"] and is_equal_approx(float(tt_q[0]["acceso_per"]), 0.8) \
+		and is_equal_approx(float(tt_q[0]["senso"]), -1.0) and not bool(tt_q[0]["acceso"])
+	_prova("R11B piatto rotante: acceso da un sensore per il tempo del timer, senso orario negativo (%s)" % str(tt_q), tt_q_ok and not tt_q.is_empty())
 	_prova("v0.35 copertura: un pezzo tutto predefinito non dà valori propri",
 		CoperturaVPX.rapporto({"tavola": {}, "pezzi": [{"$type": "bumper", "nome": "B"}]}, {"B": true})["valori_propri"] == 0)
 
@@ -1863,6 +2216,45 @@ func _prove_pallina_nascosta() -> void:
 	_prova("R7 mappa vecchia (un solo dato): parte solida = primo pezzo e trasparenza 255", is_equal_approx(q8.y, q8.x) and q8.z == 255.0)
 	v7.free()
 
+## R8B (04/12): i RITORNI fra buche si creano, si modificano e si salvano nel tavolo. La stessa forma dell'importazione
+## (desc["ritorni"]) è il dato del gioco: il comando dell'editor la scrive, FileTavolo la salva e la rilegge.
+func _prove_ritorni() -> void:
+	var p := ProgettoEditor.new()
+	p.esegui({"comando": "nuovo", "modello": "base", "nome": "Ritorni"})
+	p.esegui({"comando": "aggiungi", "tipo": "buche", "id": "buca_a", "pos": [200, 400]})
+	p.esegui({"comando": "aggiungi", "tipo": "buche", "id": "buca_b", "pos": [200, 700]})
+	var r := p.esegui({"comando": "ritorno", "azione": "crea", "da": "buca_a", "a": "buca_b"})
+	_prova("R8B ritorno a mano: creato fra due buche (buca_a → buca_b)", r["ok"] and p.ritorno("buca_a").get("a", "") == "buca_b")
+	_prova("R8B ritorno a mano: rifiutato se parte da un pezzo che non è una buca",
+		not p.esegui({"comando": "ritorno", "azione": "crea", "da": "sx", "a": "buca_b"})["ok"])
+	_prova("R8B ritorno a mano: non si crea due volte dalla stessa buca",
+		not p.esegui({"comando": "ritorno", "azione": "crea", "da": "buca_a", "a": "buca_b"})["ok"])
+	p.esegui({"comando": "imposta", "id": "buca_a", "campo": "ritorno_tempo", "valore": 1.2})
+	p.esegui({"comando": "imposta", "id": "buca_a", "campo": "ritorno_forza", "valore": 333.0})
+	p.esegui({"comando": "imposta", "id": "buca_a", "campo": "ritorno_angolo", "valore": 90.0})
+	_prova("R8B ritorno a mano: i campi del pannello si scrivono in desc[\"ritorni\"]",
+		is_equal_approx(float(p.ritorno("buca_a").get("tempo", 0.0)), 1.2)
+		and is_equal_approx(float(p.ritorno("buca_a").get("forza", 0.0)), 333.0)
+		and is_equal_approx(float(p.ritorno("buca_a").get("angolo", 0.0)), 90.0))
+	var dir := ProjectSettings.globalize_path("user://test_editor/prova_ritorni.pinproj")
+	DirAccess.make_dir_recursive_absolute(dir)
+	_prova("R8B ritorno a mano: il tavolo si salva", p.esegui({"comando": "salva", "cartella": dir})["ok"])
+	var p2 := ProgettoEditor.new()
+	p2.apri(dir)
+	_prova("R8B ritorno a mano: salvato e riletto identico (ritorno compreso)", var_to_str(p2.ritorno("buca_a")) == var_to_str(p.ritorno("buca_a")))
+	var r_tavolo := FileTavolo.leggi(dir.path_join("tavolo.tavolo"))
+	_prova("R8B ritorno a mano: il FILE del tavolo contiene desc[\"ritorni\"] con la stessa voce",
+		(r_tavolo.get("ritorni", []) as Array).any(func(x): return x is Dictionary and str(x.get("da", "")) == "buca_a" and str(x.get("a", "")) == "buca_b"))
+	p.esegui({"comando": "ritorno", "azione": "togli", "da": "buca_a"})
+	_prova("R8B ritorno a mano: si toglie", p.ritorno("buca_a").is_empty())
+	p.esegui({"comando": "annulla"})
+	_prova("R8B ritorno a mano: togliere si annulla", p.ritorno("buca_a").get("a", "") == "buca_b")
+	var t := TavoloFisico.new(p.desc)
+	add_child(t)
+	await get_tree().physics_frame
+	_prova("R8B ritorno a mano: il motore dell'editor lo carica", t.ritorni.has("buca_a") and str(t.ritorni["buca_a"]["a"]) == "buca_b")
+	t.queue_free()
+
 ## 0.36 (29/11): scelta del motore della pallina. «vpx» solo per un tavolo con la cottura (editor2d.json); annullabile.
 func _prove_motore_fisico() -> void:
 	var p := ProgettoEditor.new()
@@ -1881,3 +2273,569 @@ func _prove_motore_fisico() -> void:
 	_prova("0.36 motore: la scelta si annulla", not p.desc.has("motore_fisico"))
 	DirAccess.remove_absolute(dir.path_join("editor2d.json"))
 	DirAccess.remove_absolute(dir)
+
+## R8C (05/12/2026): SUONI DEI PEZZI riconosciuti dallo script di un tavolo VPX (desc["suoni_pezzi"]).
+## Un pack finto scritto qui (parts/, collections/, sounds/, script.vbs): si controlla il riconoscimento, la copia dei
+## file accanto al tavolo, il salvataggio/rilettura, che un tavolo senza suoni resti identico e che il registro licenze
+## elenchi i suoni del tavolo con la loro fonte.
+func _prove_suoni_pezzi() -> void:
+	var base := ProjectSettings.globalize_path("user://prova_suoni_pezzi")
+	DirAccess.make_dir_recursive_absolute(base.path_join("parts"))
+	DirAccess.make_dir_recursive_absolute(base.path_join("collections"))
+	DirAccess.make_dir_recursive_absolute(base.path_join("sounds"))
+	var scrivi := func(rel: String, testo: String):
+		var f := FileAccess.open(base.path_join(rel), FileAccess.WRITE)
+		f.store_string(testo)
+		f.close()
+	scrivi.call("parts/bumper1.json", JSON.stringify({"$type": "bumper"}))
+	scrivi.call("parts/target1.json", JSON.stringify({"$type": "hittarget"}))
+	scrivi.call("parts/sw1.json", JSON.stringify({"$type": "trigger"}))
+	scrivi.call("parts/rub.json", JSON.stringify({"$type": "rubber"}))
+	scrivi.call("parts/k1.json", JSON.stringify({"$type": "kicker"}))
+	scrivi.call("parts/timer1.json", JSON.stringify({"$type": "timer", "timer_interval": 100}))
+	scrivi.call("collections/aRubbers.json", JSON.stringify({"parts": ["rub"]}))
+	# suoni: fx_a con volume +20% e fx_c con -50%, come i json veri del pack
+	scrivi.call("sounds/fx_a.wav", "RIFF....WAVEfmt ")
+	scrivi.call("sounds/fx_a.json", JSON.stringify({"volume_offset": 20}))
+	scrivi.call("sounds/fx_b.mp3", "ID3....")
+	scrivi.call("sounds/fx_b.json", JSON.stringify({"volume_offset": 0}))
+	scrivi.call("sounds/fx_c.ogg", "OggS....")
+	scrivi.call("sounds/fx_c.json", JSON.stringify({"volume_offset": -50}))
+	scrivi.call("script.vbs", "\n".join([
+		"' script finto per la prova (R8C): non si copia, si legge soltanto",
+		"Sub PlaySoundAt(soundname, tableobj)",
+		"	PlaySound soundname, 0, 1, Pan(tableobj)",
+		"End Sub",
+		"Sub bumper1_Hit()",
+		"	PlaySound \"fx_a\"",
+		"End Sub",
+		"Sub target1_Hit(): PlaySoundAt \"fx_b\", target1 : End Sub",
+		"Sub aRubbers_Hit(idx): PlaySoundAtBall \"fx_c\" : End Sub",
+		"Sub PlaySoundAtBall(soundname): PlaySound soundname, 0, 1 : End Sub",
+		"Sub sw1_Hit()",
+		"	If ActiveBall.VelY > 0 Then",
+		"		PlaySound \"fx_a\"",
+		"	Else",
+		"		PlaySound \"fx_b\"",
+		"	End If",
+		"End Sub",
+		"Sub sw1_Unhit(): PlaySound \"fx_a\" : End Sub",
+		"Sub timer1_Timer(): PlaySound \"fx_b\" : End Sub",
+		"Sub regole_punteggio(): PlaySound \"fx_non_c_e\" : End Sub",
+		"Sub RandomSoundFlipper(): RandomSoundFlipper2 : End Sub",
+		""]))
+	var pezzi := [
+		{"id": "bumper_1", "vpx": "bumper1", "lista": "bumper"},
+		{"id": "bersaglio_1", "vpx": "target1", "lista": "bersagli"},
+		{"id": "sensore_1", "vpx": "sw1", "lista": "sensori"},
+		{"id": "elastico_1", "vpx": "rub", "lista": "elastici"},
+		{"id": "buca_1", "vpx": "k1", "lista": "buche"}]
+	var an := SuoniScriptVPX.analizza(base, pezzi, 1.0)
+	var s: Dictionary = an["suoni"]
+	_prova("R8C riconoscimento: bumper colpito → il suono dello script (uno solo, fisso)",
+		s.has("bumper_1") and (s["bumper_1"] as Dictionary).has("bumper") and str(s["bumper_1"]["bumper"]["suoni"][0]["file"]) == "fx_a.wav"
+		and not bool(s["bumper_1"]["bumper"]["caso"]))
+	_prova("R8C riconoscimento: il suono passa dalla routine d'aiuto DEFINITA nello script (PlaySoundAt → fx_b)",
+		s.has("bersaglio_1") and str(s["bersaglio_1"]["bersaglio"]["suoni"][0]["file"]) == "fx_b.mp3")
+	_prova("R8C riconoscimento: i pezzi di una RACCOLTA prendono il suono della Sub della raccolta (aRubbers_Hit)",
+		s.has("elastico_1") and str(s["elastico_1"]["elastico"]["suoni"][0]["file"]) == "fx_c.ogg")
+	_prova("R8C riconoscimento: due suoni in rami diversi = si sceglie a caso (caso = true)",
+		s.has("sensore_1") and (s["sensore_1"]["sensore"]["suoni"] as Array).size() == 2 and bool(s["sensore_1"]["sensore"]["caso"]))
+	_prova("R8C volumi come VPX: (1 + volume_offset) × table_sound_volume",
+		is_equal_approx(float(s["bumper_1"]["bumper"]["suoni"][0]["gain"]), 1.2)
+		and is_equal_approx(float(s["elastico_1"]["elastico"]["suoni"][0]["gain"]), 0.5))
+	_prova("R8C riconoscimento: un pezzo senza Sub di suono non compare (la buca k1)", not s.has("buca_1"))
+	var nona: Array = an["non_agganciabili"]
+	var per_sub := {}
+	for e in nona:
+		per_sub[str(e.get("da", ""))] = e
+	_prova("R8C non agganciabili: l'evento «unhit» si dichiara (il motore non lo manda)", per_sub.has("sw1_unhit")
+		and str(per_sub["sw1_unhit"]["perche"]).contains("unhit"))
+	_prova("R8C non agganciabili: il timer si dichiara (non è un pezzo dell'editor)", per_sub.has("timer1_timer")
+		and str(per_sub["timer1_timer"]["perche"]).contains("timer"))
+	_prova("R8C non agganciabili: la routine di regole si dichiara con il suono che non c'è nel pack", per_sub.has("regole_punteggio"))
+	_prova("R8C non agganciabili: la routine d'aiuto che non è nello script resta il nostro suono (randomsoundflipper2)",
+		per_sub.has("randomsoundflipper") and str(per_sub["randomsoundflipper"]["perche"]).contains("file esterno"))
+	# il tavolo: un bumper con il nome VPX, i suoni riconosciuti e il pack (da cui copiare)
+	var p := ProgettoEditor.new()
+	p.esegui({"comando": "nuovo", "modello": "base", "nome": "Suoni"})
+	var rb := p.esegui({"comando": "aggiungi", "tipo": "bumper", "pos": [300, 300]})
+	p.pezzo(rb["id"])["vpx"] = "bumper1"
+	p.desc["suoni_pezzi"] = s
+	p.desc["vpx_pack"] = base
+	p.desc["attribuzione"] = {"nome": "Tavolo Finto", "autori": "Tizio Caio", "versione": "1.0", "riga": "Tavolo originale: Tavolo Finto di Tizio Caio (v1.0)"}
+	var su := SuoniPezzi.scegli(p.desc, "bumper_1", "bumper")
+	_prova("R8C gioco: per il pezzo e l'evento si sa quale file far partire", str(su.get("file", "")) == "fx_a.wav" and is_equal_approx(float(su.get("gain", 0.0)), 1.2))
+	_prova("R8C gioco: un evento senza suono del tavolo non restituisce niente (resta il nostro)", SuoniPezzi.scegli(p.desc, "bumper_1", "fionda").is_empty()
+		and SuoniPezzi.scegli(p.desc, "bumper_1", "sensore").is_empty())
+	var dir := ProjectSettings.globalize_path("user://test_editor/prova_suoni.pinproj")
+	DirAccess.make_dir_recursive_absolute(dir)
+	_prova("R8C salvataggio: il tavolo si salva", p.esegui({"comando": "salva", "cartella": dir})["ok"])
+	var copiati := 0
+	for n in ["fx_a.wav", "fx_b.mp3", "fx_c.ogg"]:
+		if FileAccess.file_exists(dir.path_join("suoni").path_join(n)):
+			copiati += 1
+	_prova("R8C peso: nel progetto si copiano SOLO i suoni agganciati (3 file, in suoni/)", copiati == 3
+		and not FileAccess.file_exists(dir.path_join("suoni").path_join("fx_non_c_e.wav")))
+	var p2 := ProgettoEditor.new()
+	p2.apri(dir)
+	_prova("R8C salvataggio: i suoni si rileggono identici", var_to_str(p2.desc.get("suoni_pezzi", {})) == var_to_str(s))
+	_prova("R8C salvataggio: i suoni NON stanno dentro il file del tavolo", not FileAccess.get_file_as_string(dir.path_join("tavolo.tavolo")).contains("RIFF"))
+	var rel := p.esegui({"comando": "suono_pezzo", "azione": "elenco"})
+	_prova("R8C comando: l'elenco dei suoni agganciati si legge", rel["ok"] and (rel["righe"] as Array).any(func(x): return str(x).contains("bumper_1")))
+	_prova("R8C comando: si toglie il suono di un pezzo (torna il nostro)", p.esegui({"comando": "suono_pezzo", "azione": "togli", "id": "bumper_1"})["ok"]
+		and not (p.desc.get("suoni_pezzi", {}) as Dictionary).has("bumper_1"))
+	p.esegui({"comando": "annulla"})
+	_prova("R8C comando: togliere si annulla", (p.desc.get("suoni_pezzi", {}) as Dictionary).has("bumper_1"))
+	_prova("R8C comando: si cambia il suono di un pezzo/evento con un comando",
+		p.esegui({"comando": "suono_pezzo", "azione": "metti", "id": "bumper_1", "evento": "bumper", "file": "fx_c.ogg", "gain": 0.7})["ok"]
+		and str(SuoniPezzi.scegli(p.desc, "bumper_1", "bumper").get("file", "")).get_file() == "fx_c.ogg")
+	# registro licenze: i suoni del tavolo elencati con la loro fonte (origine = tavolo, autore del tavolo)
+	var rl := p.esegui({"comando": "registro_licenze"})
+	var reg := FileAccess.get_file_as_string(dir.path_join("LICENZE_GRAFICA_E_MUSICA.md")) if bool(rl.get("ok", false)) else ""
+	_prova("R8C attribuzione: il registro licenze elenca i suoni del tavolo con la fonte «tavolo»", reg.contains("fx_a.wav")
+		and reg.contains("fx_c.ogg") and reg.contains("del tavolo originale") and reg.contains("Tizio Caio"))
+	_prova("R8C attribuzione: i suoni del tavolo non risultano «DA DICHIARARE»", bool(rl.get("ok", false))
+		and str(rl.get("messaggio", "")).contains("DA DICHIARARE") == false)
+	# un tavolo disegnato nell'editor: niente suoni, file identico a prima (nessuna cartella suoni/, nessuna chiave)
+	var v := ProgettoEditor.new()
+	v.esegui({"comando": "nuovo", "modello": "base", "nome": "Senza suoni"})
+	var dv := ProjectSettings.globalize_path("user://test_editor/prova_senza_suoni.pinproj")
+	DirAccess.make_dir_recursive_absolute(dv)
+	v.esegui({"comando": "salva", "cartella": dv})
+	_prova("R8C tavolo senza suoni: nessuna chiave suoni_pezzi e nessuna cartella suoni/", not v.desc.has("suoni_pezzi")
+		and not DirAccess.dir_exists_absolute(dv.path_join("suoni")) and not FileAccess.get_file_as_string(dv.path_join("tavolo.tavolo")).contains("suoni_pezzi"))
+
+## R8E (05/12/2026): MUSICHE DEL TAVOLO riconosciute dallo script di un tavolo VPX (desc["musiche"]). Pack finto scritto
+## qui: si controlla il riconoscimento (ciclo -1 anche tramite routine d'aiuto, PlayMusic), il momento, la copia/ricodifica
+## con ffmpeg presente e assente (simulati), il salvataggio/rilettura, il comando «musica_tavolo», il registro licenze e
+## che un tavolo senza musiche resti identico.
+func _prove_musiche() -> void:
+	var base := ProjectSettings.globalize_path("user://prova_musiche_pack")
+	DirAccess.make_dir_recursive_absolute(base.path_join("sounds"))
+	var scrivi := func(rel: String, testo: String):
+		var f := FileAccess.open(base.path_join(rel), FileAccess.WRITE)
+		f.store_string(testo)
+		f.close()
+	for n in ["mu_main", "mu_end", "mu_battle1", "mu_battle2", "mu_battle3"]:
+		scrivi.call("sounds/%s.mp3" % n, "ID3....")
+		scrivi.call("sounds/%s.json" % n, JSON.stringify({"volume_offset": 0}))
+	for n in ["mu_mode", "mu_attract"]:
+		scrivi.call("sounds/%s.ogg" % n, "OggS....")
+		scrivi.call("sounds/%s.json" % n, JSON.stringify({"volume_offset": 0}))
+	scrivi.call("sounds/mu_extra.wav", "RIFF....WAVEfmt ")
+	scrivi.call("sounds/mu_extra.json", JSON.stringify({"volume_offset": -20}))
+	scrivi.call("sounds/fx_a.wav", "RIFF....WAVEfmt ")
+	scrivi.call("script.vbs", "\n".join([
+		"' script finto per la prova R8E: non si esegue e non si copia, si legge soltanto",
+		"Dim Song",
+		"Song = \"\"",
+		"Sub PlaySong(name)",
+		"	If bMusicOn Then",
+		"		If Song <> name Then",
+		"			StopSound Song",
+		"			Song = name",
+		"			PlaySound Song, -1, SongVolume",
+		"		End If",
+		"	End If",
+		"End Sub",
+		"Sub PlayBattleSong",
+		"	Dim tmp",
+		"	tmp = INT(RND * 3)",
+		"	Select Case tmp",
+		"		Case 0: PlaySong \"mu_battle1\"",
+		"		Case 1: PlaySong \"mu_battle2\"",
+		"		Case 2: PlaySong \"mu_battle3\"",
+		"	End Select",
+		"End Sub",
+		"Sub ChangeSong",
+		"	If (BallsOnPlayfield = 0) Then",
+		"		PlaySong \"mu_end\"",
+		"	Else",
+		"		Select Case Battle(CurrentPlayer, 0)",
+		"			Case 0",
+		"				PlaySong \"mu_main\"",
+		"			Case 1, 2",
+		"				PlayBattleSong",
+		"		End Select",
+		"	End If",
+		"End Sub",
+		"Sub StartBattle(): If bBattleMode Then PlayMusic \"mu_mode\" : End Sub",
+		"Sub StartAttractMode(): PlayMusic \"mu_attract\" : End Sub",
+		"Sub RoutineQualsiasi(): PlaySound \"mu_extra\", -1 : End Sub",
+		"Sub regole_punteggio(): PlaySound \"fx_a\", 0 : End Sub",
+		""]))
+	var an := SuoniScriptVPX.analizza_musiche(base, 0.8, 1.0)
+	var per := {}
+	for b in an["brani"]:
+		per[str(b.get("file", ""))] = b
+	_prova("R8E riconoscimento: il ciclo -1 passa dalla routine d'aiuto PlaySong (cambiando la variabile Song)",
+		per.has("mu_main.mp3") and str(per["mu_main.mp3"]["momento"]).to_lower() == "partita"
+		and str(per["mu_main.mp3"]["da"]) == "changesong")
+	_prova("R8E momento: la Sub chiamata quando non ci sono palline in gioco è «fine» (mu_end)",
+		per.has("mu_end.mp3") and str(per["mu_end.mp3"]["momento"]) == "fine")
+	_prova("R8E momento: le scelte dentro una modalità sono «modalita» e si dice che sono a caso",
+		per.has("mu_battle1.mp3") and str(per["mu_battle1.mp3"]["momento"]) == "modalita"
+		and bool(per["mu_battle1.mp3"]["caso"]) and str(per["mu_battle1.mp3"]["da"]) == "playbattlesong")
+	_prova("R8E riconoscimento: PlayMusic è musica (mu_mode in modalità, mu_attract in attesa)",
+		per.has("mu_mode.ogg") and str(per["mu_mode.ogg"]["momento"]) == "modalita"
+		and per.has("mu_attract.ogg") and str(per["mu_attract.ogg"]["momento"]) == "fine")
+	_prova("R8E momento: se non è sicuro si dice «sconosciuto» (mai perso in silenzio)",
+		per.has("mu_extra.wav") and str(per["mu_extra.wav"]["momento"]) == "sconosciuto" and not bool(per["mu_extra.wav"]["caso"]))
+	_prova("R8E riconoscimento: un suono NON in ciclo non è musica (fx_a, PlaySound con 0)",
+		not per.has("fx_a.wav"))
+	var chiavi_ok := true
+	for b in an["brani"]:
+		if not (b is Dictionary) or not b.has("file") or not b.has("gain") \
+				or not b.has("da") or not b.has("momento") or not b.has("caso"):
+			chiavi_ok = false
+			continue
+		# R10I: i brani di una modalità portano anche PER QUALI numeri valgono (`numeri` e `selettore`), insieme o niente
+		var extra := 2 if (b.has("numeri") and b.has("selettore")) else 0
+		if (b.keys() as Array).size() != 5 + extra:
+			chiavi_ok = false
+	_prova("R8E dati: ogni brano ha file, gain, da, momento, caso (+ numeri e selettore per le modalità) e nient'altro", chiavi_ok)
+	# R10I: la musica delle battaglie si lega ai numeri del caso dello script (qui la Sub è chiamata da «Case 1, 2»)
+	var modello: Dictionary = (an.get("modalita", {}) as Dictionary)
+	var scelte: Array = modello.get("scelte", []) if modello.get("scelte") is Array else []
+	_prova("R10I musiche: i tre brani della battaglia sono UN insieme scelto a caso, legato ai numeri [1, 2] e a «Battle(CurrentPlayer, 0)»",
+		scelte.size() == 1 and (scelte[0]["numeri"] as Array) == [1, 2] and bool(scelte[0]["caso"])
+		and str(scelte[0]["selettore"]) == "Battle(CurrentPlayer, 0)"
+		and (scelte[0]["brani"] as Array).size() == 3 and (scelte[0]["brani"] as Array).has("mu_battle1.mp3"))
+	_prova("R10I musiche: i brani «partita» e «fine» NON finiscono nell'insieme delle battaglie",
+		not (scelte[0]["brani"] as Array).has("mu_main.mp3") and not (scelte[0]["brani"] as Array).has("mu_end.mp3"))
+	var dich_m: Array = modello.get("non_agganciate", []) as Array
+	var non_agganciate_ok := false
+	for d in dich_m:
+		if str(d).begins_with("MODALITA musica non agganciata") and str(d).contains("non tiene una battaglia in corso"):
+			non_agganciate_ok = true
+	_prova("R10I musiche: senza lo stato della modalità si dichiara «MODALITA musica non agganciata …» (mai in silenzio)",
+		(scelte[0]["brani"] as Array).size() == 3 and non_agganciate_ok)
+	_prova("R8E volumi: PlaySound usa table_sound_volume, PlayMusic usa table_music_volume (salvato nel tavolo)",
+		is_equal_approx(float(per["mu_main.mp3"]["gain"]), 1.0) and is_equal_approx(float(per["mu_mode.ogg"]["gain"]), 0.8)
+		and is_equal_approx(float(an["volume"]), 0.8))
+	_prova("R8E peso: il brano con volume_offset -20 ha il guadagno 0,8",
+		is_equal_approx(float(per["mu_extra.wav"]["gain"]), 0.8))
+	# il tavolo con le sue musiche: salvataggio con ffmpeg FINTO (simula ffmpeg presente), ricodifica in OGG
+	var p := ProgettoEditor.new()
+	p.esegui({"comando": "nuovo", "modello": "base", "nome": "Musiche"})
+	p.desc["musiche"] = {"brani": (an["brani"] as Array).duplicate(true), "volume": an["volume"]}
+	p.desc["vpx_pack"] = base
+	p.desc["attribuzione"] = {"nome": "Tavolo Finto", "autori": "Tizio Caio", "versione": "1.0",
+		"riga": "Tavolo originale: Tavolo Finto di Tizio Caio (v1.0)"}
+	var ms := MusichePezzi.scegli(p.desc, "partita")
+	_prova("R8E gioco: per la partita si sceglie un brano «partita» (mai uno di modalità)",
+		str(ms.get("momento", "")) == "partita" and str(ms.get("file", "")) == "mu_main.mp3"
+		and str(MusichePezzi.scegli(p.desc, "fine").get("momento", "")) == "fine")
+	var fake := ProjectSettings.globalize_path("user://prova_ffmpeg_finto.sh")
+	var ff := FileAccess.open(fake, FileAccess.WRITE)
+	ff.store_string("#!/bin/sh\nout=\"\"\nfor a in \"$@\"; do out=\"$a\"; done\nprintf 'OggSfinto' > \"$out\"\n")
+	ff.close()
+	OS.execute("chmod", ["+x", fake], [], true)
+	MusichePezzi.ffmpeg_comando = fake
+	MusichePezzi.ffmpeg_forzato = 1
+	var dir := ProjectSettings.globalize_path("user://test_editor/prova_musiche_%d.pinproj" % Time.get_ticks_msec())
+	DirAccess.make_dir_recursive_absolute(dir)
+	_prova("R8E salvataggio: il tavolo con le musiche si salva", p.esegui({"comando": "salva", "cartella": dir})["ok"])
+	var tutti_ogg := true
+	for b in MusichePezzi.brani(p.desc):
+		if not str(b.get("file", "")).ends_with(".ogg"):
+			tutti_ogg = false
+	_prova("R8E peso (ffmpeg presente): i brani si ricodificano in OGG e i file stanno in suoni/",
+		tutti_ogg and FileAccess.file_exists(dir.path_join("suoni").path_join("mu_main.ogg"))
+		and int(MusichePezzi.ultimo.get("ricodificati", 0)) == 8)
+	_prova("R8E peso: si dichiarano i MB prima/dopo per gruppo (partita, fine, modalità, sconosciuto)",
+		(MusichePezzi.ultimo.get("gruppi", {}) as Dictionary).has("partita")
+		and (MusichePezzi.ultimo.get("gruppi", {}) as Dictionary).has("fine")
+		and (MusichePezzi.ultimo.get("gruppi", {}) as Dictionary).has("modalita")
+		and not bool(MusichePezzi.ultimo.get("senza_ricodifica", true)))
+	var p2 := ProgettoEditor.new()
+	p2.apri(dir)
+	_prova("R8E salvataggio: le musiche si rileggono identiche (nome OGG compreso)",
+		var_to_str(p2.desc.get("musiche", {})) == var_to_str(p.desc.get("musiche", {})))
+	_prova("R8E salvataggio: le musiche NON stanno dentro il file del tavolo",
+		not FileAccess.get_file_as_string(dir.path_join("tavolo.tavolo")).contains("ID3"))
+	var el := p.esegui({"comando": "musica_tavolo", "azione": "elenco"})
+	_prova("R8E comando: l'elenco dice momento, file, Sub e MB di ogni brano", el["ok"]
+		and (el["righe"] as Array).any(func(x): return str(x).contains("partita") and str(x).contains("MB")))
+	var rt := p.esegui({"comando": "musica_tavolo", "azione": "togli", "file": "mu_main.ogg", "momento": "partita"})
+	_prova("R8E comando: si toglie un brano (la partita non lo usa più)", rt["ok"]
+		and MusichePezzi.per_momento(p.desc, "partita").is_empty() and not MusichePezzi.per_momento(p.desc, "fine").is_empty())
+	p.esegui({"comando": "annulla"})
+	_prova("R8E comando: togliere un brano si annulla", not MusichePezzi.per_momento(p.desc, "partita").is_empty())
+	var rl := p.esegui({"comando": "registro_licenze"})
+	var reg := FileAccess.get_file_as_string(dir.path_join("LICENZE_GRAFICA_E_MUSICA.md")) if bool(rl.get("ok", false)) else ""
+	_prova("R8E licenze: le musiche sono nel registro come «suono:» con fonte «tavolo» e autore del tavolo",
+		reg.contains("mu_main.ogg") and reg.contains("del tavolo originale") and reg.contains("Tizio Caio")
+		and str(rl.get("messaggio", "")).contains("DA DICHIARARE") == false)
+	# ffmpeg ASSENTE (simulato): si copia l'originale e lo si dichiara
+	MusichePezzi.ffmpeg_comando = "ffmpeg-non-c-e"
+	MusichePezzi.ffmpeg_forzato = 0
+	var q := ProgettoEditor.new()
+	q.esegui({"comando": "nuovo", "modello": "base", "nome": "Musiche senza ffmpeg"})
+	q.desc["musiche"] = {"brani": (an["brani"] as Array).duplicate(true), "volume": an["volume"]}
+	q.desc["vpx_pack"] = base
+	var dir2 := ProjectSettings.globalize_path("user://test_editor/prova_musiche_senza_ffmpeg_%d.pinproj" % Time.get_ticks_msec())
+	DirAccess.make_dir_recursive_absolute(dir2)
+	_prova("R8E peso (ffmpeg assente): il tavolo si salva lo stesso", q.esegui({"comando": "salva", "cartella": dir2})["ok"])
+	_prova("R8E peso (ffmpeg assente): si copia l'originale e lo si dichiara (conviene ricodificare)",
+		FileAccess.file_exists(dir2.path_join("suoni").path_join("mu_main.mp3"))
+		and not FileAccess.file_exists(dir2.path_join("suoni").path_join("mu_main.ogg"))
+		and bool(MusichePezzi.ultimo.get("senza_ricodifica", false)))
+	MusichePezzi.ffmpeg_comando = "ffmpeg"
+	MusichePezzi.ffmpeg_forzato = -1
+	# un tavolo disegnato nell'editor: nessuna musica, file identico a prima (nessuna chiave, nessuna cartella)
+	var v := ProgettoEditor.new()
+	v.esegui({"comando": "nuovo", "modello": "base", "nome": "Senza musiche"})
+	var dv := ProjectSettings.globalize_path("user://test_editor/prova_senza_musiche_%d.pinproj" % Time.get_ticks_msec())
+	DirAccess.make_dir_recursive_absolute(dv)
+	v.esegui({"comando": "salva", "cartella": dv})
+	_prova("R8E tavolo senza musiche: nessuna chiave «musiche» e nessuna cartella suoni/", not v.desc.has("musiche")
+		and not DirAccess.dir_exists_absolute(dv.path_join("suoni")) and not FileTavolo.leggi(dv.path_join("tavolo.tavolo")).has("musiche"))
+
+## R8H (06/12/2026): SEQUENZE DI LUCI del tavolo importato da VPX (desc["sequenze_luci"], lette da
+## editor/sequenze_script_vpx.gd). Si prova il comando «sequenza_luci» (elenco, togli, annulla) e la scheda
+## «Suoni e luci» che le elenca (editor.gd: _sezione_sequenze). I dati hanno la forma scritta da
+## SequenzeScriptVPX.analizza (vedi test_motore).
+func _prove_sequenze_luci() -> void:
+	var p := ProgettoEditor.new()
+	p.esegui({"comando": "nuovo", "modello": "base", "nome": "Sequenze"})
+	var vuoto := p.esegui({"comando": "sequenza_luci", "azione": "elenco"})
+	_prova("R8H comando: un tavolo senza sequenze lo dice (elenco vuoto, nessun errore)",
+		not bool(vuoto["ok"]) and str(vuoto["messaggio"]).contains("non ha sequenze") and (vuoto["righe"] as Array).is_empty())
+	_prova("R8H comando: senza sequenze non c'è niente da togliere",
+		not bool(p.esegui({"comando": "sequenza_luci", "azione": "togli", "nome": "NonEsiste"})["ok"]))
+	p.desc["sequenze_luci"] = [
+		{"nome": "LightSeqGi", "collection": "aLights", "intervallo": 10, "griglia": [20, 20], "centro_griglia": [10, 10],
+			"luci": [{"id": "inserto_1", "cella": [10, 10]}, {"id": "inserto_2", "cella": [11, 10]},
+				{"id": "inserto_3", "cella": [12, 10]}],
+			"non_trovate": ["GILight9", "GILight10"],
+			"chiamate": [{"sub": "startattractmode", "anim": 1003, "nome": "SeqRandom", "coda": 0, "ripeti": 0, "pausa": 1000,
+				"intervallo": 10, "momento": "attesa"},
+				{"sub": "gi_effect", "anim": 4, "nome": "SeqBlinking", "coda": 5, "ripeti": 1, "pausa": 150,
+				"intervallo": 10, "momento": "effetto"}],
+			"momenti": ["attesa", "effetto"], "motivi": []},
+		{"nome": "LightSeqTilt", "collection": "aTiltLights", "intervallo": 25, "griglia": [20, 20], "centro_griglia": [10, 10],
+			"luci": [{"id": "inserto_1", "cella": [10, 10]}], "non_trovate": [],
+			"chiamate": [{"sub": "disabletable", "anim": 3, "nome": "SeqDownOn", "coda": 0, "ripeti": 1, "pausa": 0,
+				"intervallo": 25, "momento": "tilt"}],
+			"momenti": ["tilt"], "motivi": []}]
+	var el := p.esegui({"comando": "sequenza_luci", "azione": "elenco"})
+	var righe: Array = el.get("righe", [])
+	_prova("R8H comando: l'elenco dice nome, momento, luci agganciate e animazioni di ogni sequenza", bool(el["ok"])
+		and righe.size() == 2
+		and str(righe[0]).contains("LightSeqGi") and str(righe[0]).contains("attesa") and str(righe[0]).contains("effetto")
+		and str(righe[0]).contains("3 luci agganciate") and str(righe[0]).contains("SeqRandom")
+		and str(righe[1]).contains("tilt") and str(righe[1]).contains("SeqDownOn"))
+	_prova("R8H comando: l'elenco dichiara i nomi di luce che non sono nel tavolo", str(righe[0]).contains("2 nomi non nel tavolo")
+		and str(righe[0]).contains("GILight9") and not str(righe[1]).contains("non nel tavolo"))
+	_prova("R8H comando: il messaggio conta sequenze, luci, nomi non trovati e chiamate",
+		str(el["messaggio"]).contains("2") and str(el["messaggio"]).contains("4 luci agganciate") and str(el["messaggio"]).contains("2 nomi"))
+	# togli una sequenza: sparisce dal tavolo e resta l'altra
+	var rt := p.esegui({"comando": "sequenza_luci", "azione": "togli", "nome": "LightSeqTilt"})
+	_prova("R8H comando: si toglie una sequenza di luci (le sue luci tornano alle regole)", bool(rt["ok"])
+		and SequenzeScriptVPX.sequenze(p.desc).size() == 1
+		and str((SequenzeScriptVPX.sequenze(p.desc)[0] as Dictionary).get("nome", "")) == "LightSeqGi")
+	p.esegui({"comando": "annulla"})
+	_prova("R8H comando: togliere una sequenza si annulla", SequenzeScriptVPX.sequenze(p.desc).size() == 2
+		and str(rt["messaggio"]).contains("LightSeqTilt"))
+	# tolta l'ultima, la chiave sparisce: il tavolo torna come un tavolo disegnato nell'editor
+	p.esegui({"comando": "sequenza_luci", "azione": "togli", "nome": "LightSeqTilt"})
+	p.esegui({"comando": "sequenza_luci", "azione": "togli", "nome": "LightSeqGi"})
+	_prova("R8H comando: tolta l'ultima sequenza la chiave «sequenze_luci» non resta nel tavolo", not p.desc.has("sequenze_luci")
+		and SequenzeScriptVPX.conta(p.desc)["sequenze"] == 0)
+	var dir := ProjectSettings.globalize_path("user://test_editor/prova_sequenze_vuoto_%d.pinproj" % Time.get_ticks_msec())
+	DirAccess.make_dir_recursive_absolute(dir)
+	_prova("R8H salvataggio: il tavolo senza sequenze si salva senza la chiave", p.esegui({"comando": "salva", "cartella": dir})["ok"]
+		and not FileTavolo.leggi(dir.path_join("tavolo.tavolo")).has("sequenze_luci"))
+	# la scheda «Suoni e luci» dell'editor: l'elenco è in sola lettura, con il tasto «Togli» per ogni sequenza
+	var q := ProgettoEditor.new()
+	q.esegui({"comando": "nuovo", "modello": "base", "nome": "Sequenze scheda"})
+	q.desc["sequenze_luci"] = [
+		{"nome": "LightSeqGi", "collection": "aLights", "intervallo": 10, "griglia": [20, 20], "centro_griglia": [10, 10],
+			"luci": [{"id": "inserto_1", "cella": [10, 10]}], "non_trovate": ["GILight9"],
+			"chiamate": [{"sub": "startattractmode", "anim": 1, "nome": "SeqUpOn", "coda": 0, "ripeti": 0, "pausa": 0,
+				"intervallo": 10, "momento": "attesa"}], "momenti": ["attesa"], "motivi": []}]
+	var ed = load("res://addons/pinball_editor_2d/editor/editor.gd").new()
+	ed.progetto = q
+	ed._lista_regia = VBoxContainer.new()
+	ed._sezione_sequenze()
+	var testi: Array = []
+	var tasti := 0
+	for n in ed._lista_regia.get_children():
+		if n is Label:
+			testi.append(str(n.text))
+		for b in n.get_children():
+			if b is Label:
+				testi.append(str(b.text))
+			if b is Button and str(b.text) == "Togli":
+				tasti += 1
+	var tutto := " | ".join(testi)
+	_prova("R8H scheda «Suoni e luci»: elenca nome, momento, luci agganciate/non trovate e animazioni", tutto.contains("SEQUENZE DI LUCI")
+		and tutto.contains("LightSeqGi") and tutto.contains("attesa") and tutto.contains("1 luci agganciate")
+		and tutto.contains("GILight9") and tutto.contains("SeqUpOn") and tutto.contains("1 sequenze"))
+	_prova("R8H scheda «Suoni e luci»: c'è il tasto «Togli» di ogni sequenza (sola lettura, il resto è testo)", tasti == 1)
+	ed.queue_free()
+
+## R9E6 (06/12/2026): il comando «regole_vpx» di editor/progetto_editor.gd (_regole_vpx_cmd): elenco delle tre regole che
+## lo script del tavolo VPX scrive da sé (salva-pallina, tiro abilità, pallina extra), «togli» annullabile e, tolta
+## l'ultima, la chiave «regole_vpx» che non resta nel tavolo. Il desc è scritto qui a mano nella stessa forma che scrive il
+## lettore (editor/regole_script_vpx.gd; la stessa forma delle prove del gioco in tests/test_mattoncini.gd).
+func _prove_regole_vpx() -> void:
+	var p := ProgettoEditor.new()
+	p.esegui({"comando": "nuovo", "modello": "base", "nome": "Regole VPX"})
+	var senza := p.esegui({"comando": "regole_vpx", "azione": "elenco"})
+	_prova("regole VPX comando: un tavolo senza regole lo dice (elenco vuoto, nessun errore)",
+		bool(senza["ok"]) and str(senza["messaggio"]).contains("non ha salva-pallina")
+		and (senza["righe"] as Array).is_empty() and not bool(p.esegui({"comando": "regole_vpx", "azione": "togli", "regola": "ball_save"})["ok"]))
+	p.desc["regole_vpx"] = {
+		"ball_save": {"secondi": 20, "da": "Table1_Init", "routine": "startballsaver", "flag": "bballsaveractive",
+			"altre": [{"secondi": 10, "da": "Bumper2_Hit", "pronta": false, "pezzi": [{"id": "bumper_1", "evento": "bumper"}]}]},
+		"skill_shot": {"da": "SkillShot", "variabile": "SkillValue", "valore": 500000, "aumento": 250000, "flag": "bskillshotready",
+			"pezzi": [{"id": "bumper_1", "evento": "bumper", "da": "Bumper1_Hit"}]},
+		"extra_ball": {"contatore": "extrab", "premi": ["premiaextra"],
+			"raccolta": {"id": "bumper_1", "evento": "bumper", "luce": "", "da": "Buca1_Hit"},
+			"accesa_da": [{"sub": "Bersaglio2_Hit", "agganciata": true, "pezzi": [{"id": "bumper_1", "evento": "bumper"}]}]}}
+	p.desc["regole_importate"] = {"regole": {"ball_save": "20 s", "skill_shot": "500000", "extra_ball": "1"}}
+	var el := p.esegui({"comando": "regole_vpx", "azione": "elenco"})
+	var righe: Array = el.get("righe", [])
+	_prova("regole VPX comando: l'elenco ha una riga per ognuna delle tre regole dello script", bool(el["ok"]) and righe.size() == 3)
+	_prova("regole VPX comando: la riga del salva-pallina dice secondi, Sub e altre attivazioni",
+		str(righe[0]).contains("Salva-pallina") and str(righe[0]).contains("20 s") and str(righe[0]).contains("Table1_Init")
+		and str(righe[0]).contains("Bumper2_Hit") and str(righe[0]).contains("10 s"))
+	_prova("regole VPX comando: la riga del tiro abilità dice punti, aumento, variabile e pezzo che lo dà",
+		str(righe[1]).contains("Tiro abilità") and str(righe[1]).contains("500000") and str(righe[1]).contains("250000")
+		and str(righe[1]).contains("SkillValue") and str(righe[1]).contains("bumper_1/bumper"))
+	_prova("regole VPX comando: la riga della pallina extra dice dove si raccoglie e da quali Sub si accende",
+		str(righe[2]).contains("Pallina extra") and str(righe[2]).contains("bumper_1/bumper")
+		and str(righe[2]).contains("Bersaglio2_Hit"))
+	_prova("regole VPX comando: il messaggio conta le regole e le nomina tutte e tre",
+		str(el["messaggio"]).contains("3") and str(el["messaggio"]).contains("salva-pallina")
+		and str(el["messaggio"]).contains("tiro abilità") and str(el["messaggio"]).contains("pallina extra"))
+	# togli il tiro abilità: sparisce dal tavolo e dal diario dell'importazione, le altre due restano
+	var ts := p.esegui({"comando": "regole_vpx", "azione": "togli", "regola": "skill_shot"})
+	_prova("regole VPX comando: si toglie una regola (le altre due restano, il diario non la nomina più)", bool(ts["ok"])
+		and p.desc["regole_vpx"].has("ball_save") and p.desc["regole_vpx"].has("extra_ball")
+		and not p.desc["regole_vpx"].has("skill_shot")
+		and not (p.desc["regole_importate"]["regole"] as Dictionary).has("skill_shot")
+		and (p.desc["regole_importate"]["regole"] as Dictionary).has("ball_save")
+		and str(ts["messaggio"]).contains("tiro abilità"))
+	p.esegui({"comando": "annulla"})
+	_prova("regole VPX comando: togliere una regola si annulla (tornano tutte e tre)",
+		(p.desc["regole_vpx"] as Dictionary).size() == 3 and p.desc["regole_vpx"].has("skill_shot")
+		and (p.desc["regole_importate"]["regole"] as Dictionary).has("skill_shot"))
+	# tolte tutte e tre, la chiave «regole_vpx» non resta: il tavolo torna come un tavolo disegnato nell'editor
+	p.esegui({"comando": "regole_vpx", "azione": "togli", "regola": "skill_shot"})
+	p.esegui({"comando": "regole_vpx", "azione": "togli", "regola": "ball_save"})
+	var ultima := p.esegui({"comando": "regole_vpx", "azione": "togli", "regola": "extra_ball"})
+	_prova("regole VPX comando: tolta l'ultima regola la chiave «regole_vpx» non resta nel tavolo",
+		bool(ultima["ok"]) and not p.desc.has("regole_vpx")
+		and not (p.desc["regole_importate"] as Dictionary).has("regole"))
+	var dir := ProjectSettings.globalize_path("user://test_editor/prova_regole_vpx_vuoto_%d.pinproj" % Time.get_ticks_msec())
+	DirAccess.make_dir_recursive_absolute(dir)
+	_prova("regole VPX salvataggio: il tavolo senza regole si salva senza la chiave",
+		bool(p.esegui({"comando": "salva", "cartella": dir})["ok"])
+		and not FileTavolo.leggi(dir.path_join("tavolo.tavolo")).has("regole_vpx"))
+	# una regola che non esiste è rifiutata (e il tavolo non cambia); una regola che c'è si toglie
+	var q := ProgettoEditor.new()
+	q.esegui({"comando": "nuovo", "modello": "base", "nome": "Regole sconosciute"})
+	q.desc["regole_vpx"] = {"ball_save": {"secondi": 8, "da": "Table1_Init"}}
+	var sc := q.esegui({"comando": "regole_vpx", "azione": "togli", "regola": "jackpot"})
+	_prova("regole VPX comando: una regola sconosciuta è rifiutata (ok=false) e il tavolo non cambia",
+		not bool(sc["ok"]) and str(sc["messaggio"]).contains("Regola sconosciuta")
+		and (q.desc["regole_vpx"] as Dictionary).size() == 1 and q.desc["regole_vpx"].has("ball_save"))
+	_prova("regole VPX comando: togliere una regola che il tavolo non ha è rifiutato",
+		not bool(q.esegui({"comando": "regole_vpx", "azione": "togli", "regola": "extra_ball"})["ok"]))
+
+# ================================================================================================================================
+# R10C (07/12/2026): PEZZI DI VPX INVISIBILI MA ATTIVI. Regola di VPX: `visible` cambia solo il disegno; `collidable`
+# (muri, rampe, bersagli), `enabled` (trigger) e `hitEvent` decidono se il pezzo genera collisioni/eventi; un trigger sta
+# sulla superficie indicata da «surface» (trigger.cpp: GetSurfaceHeight + hit_height). Questi pezzi devono arrivare nel
+# nostro tavolo INVISIBILI MA ATTIVI, i trigger con la QUOTA della rampa su cui stanno, e quello che non si può mettere
+# si dichiara con il motivo («IMPORT_VPX non importato pezzo=… motivo=…»).
+func _prove_r10c() -> void:
+	var dir := ProjectSettings.globalize_path("user://prova_vpx_r10c")
+	DirAccess.make_dir_recursive_absolute(dir.path_join("parts"))
+	var scr := func(n: String, dd: Dictionary) -> void:
+		var f := FileAccess.open(dir.path_join(n), FileAccess.WRITE)
+		f.store_string(JSON.stringify(dd))
+		f.close()
+	var dp := func(pts: Array) -> Array:
+		return pts.map(func(q): return {"center": {"x": q[0], "y": q[1]}, "smooth": false, "slingshot": false})
+	scr.call("manifest.json", {"$type": "manifest", "name": "Invisibili attivi"})
+	scr.call("table.json", {"$type": "table", "left": 0, "top": 0, "right": 952, "bottom": 2162})
+	scr.call("parts/LeftFlipper.json", {"$type": "flipper", "center": {"x": 278, "y": 1803}, "flipper_radius_max": 130, "base_radius": 21.5})
+	scr.call("parts/RightFlipper.json", {"$type": "flipper", "center": {"x": 596, "y": 1803}, "flipper_radius_max": 130, "base_radius": 21.5})
+	# rampa «Salita»: da terra (y=900, altezza 0) a 100 unità VPX (54 mm) a y=700. Nel mezzo (y=800) è a 50 unità = 27 mm
+	scr.call("parts/Salita.json", {"$type": "ramp", "collidable": true, "visible": true, "width_bottom": 130, "width_top": 130,
+		"height_bottom": 0, "height_top": 100, "dragpoints": dp.call([[300, 900], [300, 700]])})
+	# 1) trigger INVISIBILE e acceso che sta SULLA rampa (come RightRampDone su Ramp018 nel pilota)
+	scr.call("parts/SensoreRampa.json", {"$type": "trigger", "visible": false, "enabled": true, "surface": "Salita",
+		"hit_height": 50, "dragpoints": dp.call([[280, 780], [280, 820], [320, 820], [320, 780]])})
+	# 2) trigger spento e invisibile: non si importa (non genera niente in VPX)
+	scr.call("parts/Spento.json", {"$type": "trigger", "visible": false, "enabled": false, "dragpoints": dp.call([[100, 300], [140, 300], [140, 340], [100, 340]])})
+	# 3) bersaglio INVISIBILE ma collidabile (come Target10/Target6 del pilota)
+	scr.call("parts/BersaglioInvisibile.json", {"$type": "hittarget", "visible": false, "collidable": true, "hitEvent": true,
+		"target_type": 4, "size": {"x": 40, "y": 35, "z": 38}, "position": {"x": 600, "y": 1200, "z": 0}, "rot_z": -75.0})
+	# 4) bersaglio invisibile SENZA collisione: non genera niente, si scarta e si dichiara
+	scr.call("parts/BersaglioMorto.json", {"$type": "hittarget", "visible": false, "collidable": false, "target_type": 4,
+		"size": {"x": 40, "y": 35, "z": 38}, "position": {"x": 700, "y": 1200, "z": 0}})
+	# 5) muro INVISIBILE tutto sopra la pallina (150→200 unità): collide solo con la pallina in quota, non si può
+	#    mettere nel nostro tavolo dell'editor (un muro è solido a ogni altezza): si dichiara, non si inventa
+	scr.call("parts/MuroAlto.json", {"$type": "surface", "visible": false, "collidable": true, "height_bottom": 150, "height_top": 200,
+		"dragpoints": dp.call([[800, 900], [900, 900], [900, 1000], [800, 1000]])})
+	var q := ProgettoEditor.new()
+	var r := q.esegui({"comando": "importa_vpx", "file": dir})
+	var sens: Array = (q.desc.get("sensori", []) as Array).filter(func(s): return str(s.get("vpx", "")).to_lower() == "sensorerampa")
+	var sn: Dictionary = sens[0] if not sens.is_empty() else {}
+	_prova("R10C VPX: il trigger invisibile e acceso su una rampa arriva come sensore invisibile (vpx=%s inv=%s)" % [
+		str(sn.get("vpx", "-")), str(sn.get("invisibile", false))],
+		bool(r["ok"]) and not sn.is_empty() and bool(sn.get("invisibile", false)))
+	_prova("R10C VPX: il sensore sulla rampa ha la QUOTA della rampa (%.1f mm, atteso 27) e il volume del trigger (%.1f mm)" % [
+		float(sn.get("quota", -1.0)), float(sn.get("quota_alta", -1.0))],
+		absf(float(sn.get("quota", -1.0)) - 27.0) < 2.0 and absf(float(sn.get("quota_alta", -1.0)) - 50.0 * ImportaVPX.MM) < 0.2)
+	var rampa_id := ""
+	for rr in q.desc.get("rampe", []):
+		if str(rr.get("vpx", "")).to_lower() == "salita":
+			rampa_id = str(rr.get("id", ""))
+	_prova("R10C VPX: il sensore sa su QUALE rampa sta (campo rampa=«%s», id della rampa nel tavolo «%s»)" % [str(sn.get("rampa", "-")), rampa_id],
+		rampa_id != "" and str(sn.get("rampa", "")) == rampa_id)
+	_prova("R10C VPX: il trigger spento e invisibile NON si importa (come in VPX: non manda eventi)",
+		(q.desc.get("sensori", []) as Array).filter(func(s): return str(s.get("vpx", "")).to_lower() == "spento").is_empty())
+	var bz: Array = (q.desc.get("bersagli", []) as Array).filter(func(b): return str(b.get("vpx", "")).to_lower() == "bersaglioinvisibile")
+	_prova("R10C VPX: il bersaglio invisibile ma collidabile arriva nel tavolo come bersaglio INVISIBILE (vpx=%s)" % str(bz[0].get("vpx", "-") if not bz.is_empty() else "-"),
+		bz.size() == 1 and bool(bz[0].get("invisibile", false)) and bz[0]["dim"].x > 12.0)
+	_prova("R10C VPX: il bersaglio invisibile e SENZA collisione non si importa",
+		(q.desc.get("bersagli", []) as Array).filter(func(b): return str(b.get("vpx", "")).to_lower() == "bersagliomorto").is_empty())
+	var dich: Array = r.get("dichiarati", []) if r.get("dichiarati") is Array else []
+	_prova("R10C VPX: ciò che non si può importare si dichiara con il motivo (%s)" % str(dich),
+		dich.any(func(x): return str(x).begins_with("IMPORT_VPX non importato pezzo=BersaglioMorto motivo="))
+		and dich.any(func(x): return str(x).begins_with("IMPORT_VPX non importato pezzo=MuroAlto motivo=")))
+	_prova("R10C VPX: anche il trigger invisibile e SPENTO si dichiara (esisteva nel tavolo: chi progetta lo deve sapere)",
+		dich.any(func(x): return str(x).begins_with("IMPORT_VPX non importato pezzo=Spento motivo=sensori spenti")))
+	# DISEGNO: il pezzo invisibile si vede come contorno tratteggiato SOLO in modifica, mai in gioco
+	var bers: Dictionary = bz[0] if not bz.is_empty() else {}
+	var dis := _DisegnoProva.new()
+	dis.pezzo = bers
+	add_child(dis)
+	PittorePezzi.editor = false
+	dis.queue_redraw()
+	await get_tree().process_frame
+	await get_tree().process_frame
+	_prova("R10C disegno: in PARTITA il bersaglio invisibile non si disegna (contorno_invisibile = %s)" % str(dis.fatto), not bool(dis.fatto))
+	PittorePezzi.editor = true
+	dis.queue_redraw()
+	await get_tree().process_frame
+	await get_tree().process_frame
+	_prova("R10C disegno: in MODIFICA il bersaglio invisibile si vede come contorno tratteggiato (disegnato = %s)" % str(dis.fatto), bool(dis.fatto))
+	PittorePezzi.editor = false
+	dis.queue_free()
+	_prova("R10C: `PittorePezzi.invisibile` riconosce il campo e non tocca i pezzi normali",
+		PittorePezzi.invisibile(bers) and not PittorePezzi.invisibile({"id": "normale"}) and not PittorePezzi.invisibile(null))
+
+## Nodo di prova per il disegno: chiama il contorno dei pezzi invisibili dentro `_draw` (dove Godot permette di disegnare).
+class _DisegnoProva extends Node2D:
+	var pezzo := {}
+	var fatto := false
+	func _draw() -> void:
+		fatto = PittorePezzi.contorno_invisibile(self, "bersagli", pezzo, {})

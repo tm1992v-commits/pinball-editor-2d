@@ -21,6 +21,10 @@ var kickback_accesi := {}           # id kicker di recupero -> true se acceso (p
 var autoplay := false
 var _palline_senza_collisioni := false   # le palline le muove un motore esterno (TavoloVPX): niente corpi dei muri di Godot
 var buche_aperte := {}               # id buca -> false per disattivarla (di base tutte attive)
+## R11A (08/12): una buca che lo script del tavolo ABILITA e SPEGNE (`.Enabled = 1/0`, es. quando i bersagli di una
+## condizione sono stati colpiti). Spenta, la pallina le PASSA SOPRA come in VPX: `_prova_buca` non la prende. Lo stato è
+## quello del codice di caricamento dello script (campo «enabled» del pack), poi lo cambiano le regole.
+var palline_multiball_attese := 0    # palline in più chieste da una buca che fa riapparire la pallina altrove (AddMultiball n)
 
 # --- stato letto da grafica e test
 var palline: Array[Pallina] = []
@@ -77,6 +81,13 @@ var _scatola_nera := Parametri.argomenti.has("scatola_nera")   # prova (sviluppo
 var cancelli_t := {}                   # id cancelletto -> istante dell'ultimo passaggio (per la lamina che si apre)
 var cancello_apertura := {}           # id cancelletto -> apertura 0..1 vera data dal motore (VPX); vuoto = la grafica la ricava da cancelli_t
 var sensori_dentro := {}              # id sensore (rollover) -> quante palline ci stanno sopra adesso (motore VPX: entra/esce); la grafica abbassa il filo
+## R10D (07/12/2026): SENSORI IN QUOTA. Un sensore che sta SOPRA una superficie (una rampa, un piano rialzato: campi
+## «quota» = altezza in mm sopra il piano del tavolo, «quota_alta» = altezza del suo volume, «rampa» = rampa su cui è
+## appoggiato) non può usare l'Area2D: la pallina che percorre un binario ha collision_layer = 0 (Pallina.sali_su),
+## quindi l'area non la vede MAI e il sensore contava zero passaggi col motore dell'editor. Questi sensori si guardano a
+## ogni fotogramma (_sensori_in_quota_passo), con lo stesso schema dello spinner sulle rampe (_spinner_su_rampa).
+var _sensori_quota: Array = []        # descrizioni pronte: {"id", "pos", "quota", "quota1", "rett_in", "rett_fuori"}
+var _sensori_quota_dentro := {}       # id sensore -> {Pallina: true}: le palline che ci stanno dentro ADESSO (un evento all'ingresso)
 
 var _coda: Array = []
 var _auto_lancio := -1.0
@@ -104,7 +115,10 @@ var campi := {}                      # id -> descrizione
 var campi_accesi := {}               # id -> true se acceso (lo decidono le regole)
 var _campi_da_sensore := {}          # v0.35: id sensore -> campi che accende
 var _campi_timer := {}               # v0.35: id campo -> secondi prima di spegnersi da solo
-var _magnete_stato := {}             # id magnete -> [fase, secondi rimasti, Pallina]  fase: "prendi" | "lascia"
+var _magnete_stato := {}             # id magnete -> [fase, secondi rimasti, corpi del campo]  fase: "prendi" | "lascia"
+## PIATTO ROTANTE (R11B, 09/12/2026): tipo di campo «gira». Lo stato di ogni piatto è la velocità di rotazione che ha
+## ADESSO (nella scala dello script del tavolo: es. 10 = la velocità massima che lo script chiede).
+var _gira := {}                      # id campo -> velocità di rotazione attuale
 var _canale := {}                    # canale di lancio curvo (centro, raggi, angoli): la pallina lì dentro è «in corsia»
 
 ## v0.35: fisica PROPRIA DEL TAVOLO (desc["fisica"], es. misurata in VPX con la cottura): solo i valori che ci sono
@@ -188,6 +202,11 @@ func _ready() -> void:
 		passaggi[p["id"]] = p
 	_mem_pezzo("dopo i bersagli")
 	for b in d["buche"]:
+		# R8B: le buche importate SOLO perché sono un ritorno (prima erano scartate: su una rampa o release/trough)
+		# restano pezzi del tavolo e il ritorno resta salvato, ma il motore dell'editor non crea la loro area di cattura:
+		# in partita valgono esattamente come prima (il motore VPX le usa comunque, perché ha le sue buche vere).
+		if bool(b.get("solo_ritorno", false)):
+			continue
 		_crea_buca(b)
 	_mem_pezzo("dopo le buche")
 	for r in d["rampe"]:
@@ -642,6 +661,13 @@ func _crea_buca(info: Dictionary) -> void:
 		if _e_pallina(b):
 			_prova_buca(b, info))
 
+## R11A: accende o spegne una buca comandata dallo script del tavolo. Spenta, la pallina non ci cade: le passa sopra,
+## come in VPX (`HitCircle::HitTestBasicRadius` non prova nemmeno l'urto quando l'oggetto è spento).
+func abilita_buca(id: String, acceso: bool) -> void:
+	if id == "":
+		return
+	buche_aperte[id] = acceso
+
 ## La pallina sopra una buca ci cade (se la buca è aperta, la pallina è sul suo livello e non va troppo veloce).
 ## Chiamata all'ingresso nell'area e, per le palline lente, a ogni passo (una pallina entrata quando la buca
 ## la ignorava restava ferma sopra la buca senza cadere: collaudo del Palco, 18/11).
@@ -711,6 +737,7 @@ func _carica_ritorni() -> void:
 			"angolo": float(k[0]) if k.size() > 0 else 0.0,
 			"forza": _forza_vpx_mm(float(k[1]) if k.size() > 1 else 0.0),
 			"inclinazione": float(k[2]) if k.size() > 2 else 0.0,
+			"multiball": int(r.get("multiball", 0)),
 			"vpx": [chi, str(r.get("a", ""))],
 		}
 
@@ -740,6 +767,10 @@ func _esci_ritorno(b: Pallina, r: Dictionary) -> void:
 	b.riappari(Vector2(dest["pos"]), _vel_ritorno(r))
 	b.ignora_buche = 0.8
 	_segnala("buca", str(dest["id"]), Vector2(dest["pos"]))
+	# R11A: il corpo del timer che fa riapparire la pallina chiede anche altre palline (`AddMultiball n`): le regole le
+	# mettono in gioco con il loro multiball (RegoleBase.avvia_multiball, la stessa cosa di R10B)
+	if int(r.get("multiball", 0)) > 0:
+		palline_multiball_attese += int(r["multiball"])
 
 ## Passaggio sotterraneo: la pallina sparisce, viaggia sotto il piano lungo un percorso (a velocità costante,
 ## così la grafica e le luci possono seguirla) e riappare dall'uscita con direzione e velocità coerenti.
@@ -896,7 +927,35 @@ func _crea_ingresso_rampa(r: Binario, dall_uscita := false) -> void:
 				b.sali_su(r, maxf(lungo * 0.95, 80.0), rel.dot(dir.orthogonal()), maxf(rel.dot(dir), 0.0))
 			_segnala("rampa_entrata", r.nome, bocca))
 
+## Il sensore è IN QUOTA? (sta sopra una superficie: altezza > 0 mm, o appoggiato a una rampa che parte dal piano).
+## Un sensore senza quota resta il sensore di sempre (Area2D): il gioco non cambia.
+static func sensore_in_quota(info: Dictionary) -> bool:
+	return float(info.get("quota", 0.0)) > 0.0 or str(info.get("rampa", "")) != ""
+
+## Larghezza del volume di un sensore in quota quando il tavolo non la dichiara: 27 mm, il volume predefinito con cui
+## l'importazione salva un trigger che appoggia su una superficie (50 unità di quel formato).
+const SENSORE_QUOTA_ALTA := 27.0
+## Di quanto la pallina deve allontanarsi (mm, in pianta e in altezza) perché il sensore la consideri USCITA: senza
+## isteresi una pallina ferma sul bordo faceva entrare e uscire decine di eventi.
+const SENSORE_QUOTA_ISTERESI := 6.0
+
 func _crea_sensore(info: Dictionary) -> void:
+	# R10D: sensore IN QUOTA (sopra una rampa o un piano rialzato): niente Area2D, il passaggio si guarda a ogni
+	# fotogramma con l'altezza della pallina (vedi _sensori_in_quota_passo). Con il motore VPX l'evento arriva dal
+	# motore vero, che la quota ce l'ha già: qui non si registra niente (come per gli altri sensori, che l'Area2D non
+	# la vedrebbe comunque, la pallina del motore VPX non ha collisioni).
+	if sensore_in_quota(info):
+		if _palline_senza_collisioni:
+			return
+		var dim: Vector2 = info["dim"]
+		var pos: Vector2 = info["pos"]
+		var q0 := float(info.get("quota", 0.0))
+		var q1 := q0 + maxf(float(info.get("quota_alta", SENSORE_QUOTA_ALTA)), 1.0)
+		var rett := Rect2(pos - dim * 0.5, dim).abs()
+		_sensori_quota.append({"id": info["id"], "pos": pos, "quota": q0, "quota1": q1,
+			"rett_in": rett.grow(r_pallina), "rett_fuori": rett.grow(r_pallina + SENSORE_QUOTA_ISTERESI)})
+		_sensori_quota_dentro[info["id"]] = {}
+		return
 	var a := _area(info["pos"], _rett(info["dim"]), 0.0, _liv(info))
 	# G6-E (03/12): «dir» = il verso che conta (tavoli dell'editor). Un sensore SENZA verso (i trigger importati da VPX,
 	# che non hanno verso: l'evento arriva quando la pallina entra, da qualunque parte) conta ogni passaggio. Prima qui
@@ -906,6 +965,51 @@ func _crea_sensore(info: Dictionary) -> void:
 	a.body_entered.connect(func(b):
 		if _e_pallina(b) and not b.sul_binario() and not b.nascosta and (dir == Vector2.ZERO or b.linear_velocity.dot(dir) > 0.0):
 			_segnala("sensore", info["id"], info["pos"]))
+
+## Altezza (mm sopra il piano del tavolo) della pallina: è la grandezza con cui si confronta la «quota» di un pezzo.
+## È il FONDO della pallina, cioè la superficie su cui poggia: sulla rampa è l'altezza del binario nel punto in cui la
+## pallina si trova (Binario.altezza, la stessa che usa per salire e scendere); sul piano è la quota del suo livello più
+## l'eventuale caduta da un'uscita sospesa. Stesso metro in tutti e due i casi: millimetri sopra il piano principale.
+func altezza_pallina(b: Pallina) -> float:
+	return b.altezza
+
+## Altezza (mm) del CENTRO della pallina: il fondo più il raggio. È il riferimento con cui si confrontano i volumi dei
+## sensori in quota (il volume di un trigger parte dalla superficie e si misura sul centro della pallina), quindi il
+## confronto è fra grandezze dello stesso tipo e non dipende da come è fatta la pallina.
+func altezza_centro_pallina(b: Pallina) -> float:
+	return b.altezza + r_pallina
+
+## Sensori in quota: per ogni pallina, dentro la forma del sensore (rettangolo allargato del raggio, come fa l'Area2D
+## degli altri sensori) E con l'altezza del CENTRO della pallina nel volume [quota, quota + quota_alta] (la quota è la
+## superficie sotto il centro del sensore, quota_alta l'altezza del volume: stesso riferimento del centro della pallina,
+## come il volume di un trigger). Un evento solo all'INGRESSO: la pallina che esce (con l'isteresi) azzera lo stato e può
+## contare di nuovo al passaggio dopo. La pallina che passa SOTTO la rampa, sul piano, ha il centro a 13,5 mm e non fa
+## scattare un sensore la cui quota è più alta.
+func _sensori_in_quota_passo() -> void:
+	for sq in _sensori_quota:
+		var id: String = sq["id"]
+		var dentro: Dictionary = _sensori_quota_dentro[id]
+		for b in dentro.keys():                   # palline sparite (buca, scarico): non contano più
+			if not is_instance_valid(b):
+				dentro.erase(b)
+		var q0: float = sq["quota"]
+		var q1: float = sq["quota1"]
+		var rett_in: Rect2 = sq["rett_in"]
+		var rett_fuori: Rect2 = sq["rett_fuori"]
+		for b in palline:
+			if not is_instance_valid(b):
+				continue
+			var c := b.global_position
+			var h := altezza_centro_pallina(b)
+			if dentro.has(b):
+				if b.nascosta or not rett_fuori.has_point(c) or h < q0 - SENSORE_QUOTA_ISTERESI or h > q1 + SENSORE_QUOTA_ISTERESI:
+					dentro.erase(b)
+				continue
+			if b.nascosta:
+				continue
+			if rett_in.has_point(c) and h >= q0 and h <= q1:
+				dentro[b] = true
+				_segnala("sensore", id, sq["pos"])
 
 ## Kicker di recupero nella corsia esterna: di base rimanda su la pallina; con "passaggio" la pallina passa sotto il
 ## piano lungo quel percorso (Flipper Spazio: kicker destro → di nuovo nella corsia di lancio). Si spegne dopo l'uso.
@@ -1777,6 +1881,8 @@ func _physics_process(delta: float) -> void:
 		spinner_vel[id] = move_toward(spinner_vel[id] * exp(-1.2 * delta), 0.0, delta * 1.5)
 	if not _spinner_rampa.is_empty():
 		_spinner_su_rampa(delta)
+	if not _sensori_quota.is_empty():
+		_sensori_in_quota_passo()       # R10D: sensori sopra una rampa o un piano rialzato (l'Area2D non vede la pallina sul binario)
 	for cinfo in d.get("captive", []):
 		var cb: RigidBody2D = captive[cinfo["id"]]
 		# rete di sicurezza: se mai uscisse dal canale torna a casa
@@ -1815,12 +1921,24 @@ func _physics_process(delta: float) -> void:
 		if _tenute[b][0] <= 0.0:
 			var info: Dictionary = _tenute[b][1]
 			_tenute.erase(b)
-			var dir: Vector2 = Vector2(info["uscita_dir"]).normalized().rotated(randf_range(-0.12, 0.12))
+			var dir: Vector2 = Vector2(info["uscita_dir"]).normalized()
+			var vel := float(info["uscita_vel"])
+			# R11C: il calcio che lo script scrive nella buca (`PEZZO.Kick angolo, forza`): stessa formula di VPX dei
+			# ritorni fra buche (Kicker::KickXYZ: angolo 0 = verso −Y, forza in unità VPX per 10 ms → mm/s)
+			if info.get("calcio_script") is Array and (info["calcio_script"] as Array).size() >= 2:
+				var cs: Array = info["calcio_script"]
+				var a := deg_to_rad(float(cs[0]))
+				dir = Vector2(sin(a), -cos(a))
+				vel = _forza_vpx_mm(float(cs[1]))
+			dir = dir.rotated(randf_range(-0.12, 0.12))
 			if str(info.get("tipo", "")) == "cannone":
 				# v0.31: il cannone spara esattamente dove punta la canna (niente dispersione: è un tiro di mira)
 				dir = Vector2.RIGHT.rotated(angolo_oscillante(info, t_gioco))
 				_segnala("cannone", info["id"], info["pos"])
-			b.rilascia(dir * float(info["uscita_vel"]))
+			b.rilascia(dir * vel)
+			# R11C: il corpo del timer che ricalcia la pallina chiede anche altre palline (`AddMultiball n`)
+			if int(info.get("multiball_al_ritorno", 0)) > 0:
+				palline_multiball_attese += int(info["multiball_al_ritorno"])
 	# portali: dopo il tempo la pallina esce dal portale scelto dalle regole (di base lo stesso)
 	for b: Pallina in in_portale.keys():
 		if not is_instance_valid(b):
@@ -2067,7 +2185,49 @@ func nel_canale(p: Vector2, margine := 0.0) -> bool:
 	return r > float(_canale["r_dentro"]) - 2.0 and r < float(_canale["r_fuori"]) + 2.0 \
 		and a >= float(_canale["angolo_uscita"]) - 0.02 - margine and a <= 0.02
 
-# ================================================================ campi: pozzo di gravità e magnete (23/11)
+# ================================================================ campi: pozzo di gravità, magnete e piatto rotante
+## R11B (09/12/2026): i campi parlano con la pallina SOLO attraverso le funzioni «_campo_…» qui sotto. Col motore
+## dell'editor il «corpo del campo» è la Pallina di Godot; col motore VPX (TavoloVPX) è la pallina del motore, letta e
+## scritta per posizione e velocità (quelle funzioni sono ridefinite là). Così la fisica dei campi è UNA sola: stessi
+## numeri, stesso comportamento visibile nei due motori, e nessun caso speciale per un tavolo.
+func _campo_corpi() -> Array:
+	var out: Array = []
+	for b in palline:
+		if is_instance_valid(b):
+			out.append(b)
+	return out
+
+## La pallina può essere mossa dai campi? (viva, non tenuta da una buca, non nascosta, non su un binario, sul piano del campo)
+func _campo_muovibile(c, cp: Dictionary) -> bool:
+	return is_instance_valid(c) and not c.tenuta and not c.nascosta and not c.sul_binario() and c.livello == _liv(cp)
+
+func _campo_pos(c) -> Vector2:
+	return c.global_position
+
+func _campo_vel(c) -> Vector2:
+	return c.linear_velocity
+
+## Spinta: somma una velocità (mm/s). Il motore dell'editor la applica al passo fisico successivo.
+func _campo_spingi(c, dv: Vector2) -> void:
+	c.aggiungi_vel(dv)
+
+## Porta la pallina in un punto con una velocità (mm/s).
+func _campo_metti(c, pos: Vector2, vel: Vector2) -> void:
+	c.metti(pos, vel)
+
+## Tiene la pallina ferma sul campo (una volta sola: la Pallina di Godot sa stare «tenuta»).
+func _campo_tieni(c, pos: Vector2) -> void:
+	if not c.tenuta:
+		c.metti(pos, Vector2.ZERO)
+		c.tieni(pos)
+
+## Lascia andare la pallina con una velocità (mm/s).
+func _campo_rilascia(c, vel: Vector2) -> void:
+	if c.tenuta:
+		c.rilascia(vel)
+	else:
+		c.aggiungi_vel(vel)
+
 func accendi_campo(id: String, acceso: bool) -> void:
 	if campi_accesi.get(id, not acceso) != acceso:
 		campi_accesi[id] = acceso
@@ -2077,15 +2237,50 @@ func accendi_campo(id: String, acceso: bool) -> void:
 ## Tempi da MPF (studio 3b): presa 1,5 s, rilascio 0,5 s. Restituisce false se non c'è una pallina da prendere.
 func attiva_magnete(id: String) -> bool:
 	var cp: Dictionary = campi[id]
-	for b in palline:
-		if is_instance_valid(b) and not b.tenuta and not b.nascosta and not b.sul_binario() and b.livello == _liv(cp) \
-				and b.global_position.distance_to(cp["pos"]) < float(cp["raggio"]) \
-				and b.linear_velocity.length() < float(cp.get("vel_max_presa", 900.0)):
+	for b in _campo_corpi():
+		if _campo_muovibile(b, cp) and _campo_pos(b).distance_to(cp["pos"]) < float(cp["raggio"]) \
+				and _campo_vel(b).length() < float(cp.get("vel_max_presa", 900.0)):
 			_magnete_stato[id] = ["prendi", float(cp.get("tempo_presa", 1.5)), b]
 			_segnala("magnete_presa", id, cp["pos"])
 			return true
 	_segnala("magnete_vuoto", id, cp["pos"])
 	return false
+
+## R11B: un giro del piatto rotante. Velocità di rotazione come la chiede lo script del tavolo (velocità massima,
+## accelerazione, senso): il piatto prende velocità fino al massimo e la perde con la stessa accelerazione quando si
+## spegne. La spinta sulla pallina è quella di un piatto che gira: la trascina alla velocità del piatto a quella
+## distanza (proporzionale alla distanza dal centro), mai oltre, con l'accelerazione letta dallo script.
+## «GIRO_VEL» traduce la velocità dello script (numero del tavolo, es. 10) in una velocità del piatto in mm/s per mm di
+## distanza dal centro. STIMA DICHIARATA, NON MISURATA: 0,67469 = (0,53975 mm di 1 unità × 100 passi/s) / 80, ricavato
+## dai numeri dello script e non da una misura sul banco. Con questo numero una pallina a 40 mm dal centro, col piatto al
+## massimo (velocità 10), viene trascinata a ~270 mm/s e l'accelerazione iniziale è di ~270 mm/s². Da misurare: sostituire
+## il numero, la fisica non cambia.
+const GIRO_VEL := 0.67469
+
+func _campo_gira(id: String, cp: Dictionary, delta: float) -> void:
+	var acceso: bool = campi_accesi[id] and not tilt
+	# accelerazione con cui il piatto prende velocità (accel) e con cui la perde (accel_giu): numeri dello script del tavolo
+	var accel := maxf(0.01, float(cp.get("accel", 10.0) if acceso else float(cp.get("accel_giu", cp.get("accel", 10.0))))) * delta
+	var obiettivo := float(cp.get("velocita", 10.0)) if acceso else 0.0
+	var v: float = move_toward(float(_gira.get(id, 0.0)), obiettivo, accel)
+	_gira[id] = v
+	if absf(v) < 0.001:
+		return
+	var c: Vector2 = cp["pos"]
+	var r: float = float(cp["raggio"])
+	var senso := -1.0 if float(cp.get("senso", 1.0)) < 0.0 else 1.0
+	for b in _campo_corpi():
+		if not _campo_muovibile(b, cp):
+			continue
+		var d: Vector2 = _campo_pos(b) - c
+		var dist := d.length()
+		if dist < 1.0 or dist > r:
+			continue
+		var tang := Vector2(-d.y, d.x) / dist * senso          # verso di rotazione del piatto
+		var v_piatto := dist * GIRO_VEL * v                    # velocità con cui il piatto si muove lì (mm/s)
+		var v_ora := _campo_vel(b).dot(tang)
+		# trascinamento: al massimo la velocità del piatto in un secondo (l'accelerazione dello script)
+		_campo_spingi(b, tang * clampf(v_piatto - v_ora, -absf(v_piatto), absf(v_piatto)) * minf(1.0, delta))
 
 func _campi_passo(delta: float) -> void:
 	for id in campi:
@@ -2097,34 +2292,36 @@ func _campi_passo(delta: float) -> void:
 			if float(_campi_timer[id]) <= 0.0:
 				_campi_timer.erase(id)
 				accendi_campo(id, false)
-		if cp["tipo"] == "attira" and campi_accesi[id] and not tilt:
+		if cp["tipo"] == "gira":
+			_campo_gira(id, cp, delta)
+		elif cp["tipo"] == "attira" and campi_accesi[id] and not tilt:
 			# v0.35 (28/11) MAGNETE CHE ATTIRA, come i magneti dei tavoli VPX (comportamento osservato e misurato in VPX:
 			# il loro codice, core.vbs, non è GPL e non è usato). Legge NOSTRA: dentro il raggio, accelerazione verso il
 			# centro proporzionale alla forza del magnete, più forte vicino al centro, e uno smorzamento della velocità
 			# (la pallina perde velocità mentre il magnete la tira). Costanti uguali per tutti i tavoli, tarate misurando.
 			var k := Parametri.f("magnete_k", 600.0) * float(cp.get("forza_vpx", 3.0))
 			var smorza := Parametri.f("magnete_smorza", 1.5)
-			for b in palline:
-				if not is_instance_valid(b) or b.tenuta or b.nascosta or b.sul_binario() or b.livello != _liv(cp):
+			for b in _campo_corpi():
+				if not _campo_muovibile(b, cp):
 					continue
-				var v: Vector2 = c - b.global_position
+				var v: Vector2 = c - _campo_pos(b)
 				var dist := v.length()
 				if dist < r and dist > 0.5:
 					if bool(cp.get("presa_centro", false)) and dist < 10.0:
-						b.metti(c, Vector2.ZERO)
+						_campo_metti(b, c, Vector2.ZERO)
 						continue
 					var x := dist / r
-					b.aggiungi_vel(v / dist * k * (1.0 - x * x) * delta - b.linear_velocity * (1.0 - exp(-smorza * delta)))
+					_campo_spingi(b, v / dist * k * (1.0 - x * x) * delta - _campo_vel(b) * (1.0 - exp(-smorza * delta)))
 		elif cp["tipo"] == "pozzo" and campi_accesi[id] and not tilt:
 			# pozzo di gravità: accelerazione verso il centro, più forte vicino (limite per non «sparare» la pallina)
-			for b in palline:
-				if not is_instance_valid(b) or b.tenuta or b.nascosta or b.sul_binario() or b.livello != _liv(cp):
+			for b in _campo_corpi():
+				if not _campo_muovibile(b, cp):
 					continue
-				var v: Vector2 = c - b.global_position
+				var v: Vector2 = c - _campo_pos(b)
 				var dist := v.length()
 				if dist < r and dist > 2.0:
 					var forza := float(cp.get("forza", 2400.0)) * clampf(r / maxf(dist, 1.0), 1.0, 3.0) * (1.0 - dist / r * 0.5)
-					b.aggiungi_vel(v / dist * forza * delta)
+					_campo_spingi(b, v / dist * forza * delta)
 		elif cp["tipo"] == "magnete" and _magnete_stato.has(id):
 			var st: Array = _magnete_stato[id]
 			var b = st[2]
@@ -2134,23 +2331,18 @@ func _campi_passo(delta: float) -> void:
 			st[1] -= delta
 			if st[0] == "prendi":
 				# attira e frena: la pallina si ferma sul magnete
-				var v: Vector2 = c - b.global_position
-				if v.length() < 4.0 and b.linear_velocity.length() < 80.0:
-					if not b.tenuta:
-						b.metti(c, Vector2.ZERO)
-						b.tieni(c)
+				var v: Vector2 = c - _campo_pos(b)
+				if v.length() < 4.0 and _campo_vel(b).length() < 80.0:
+					_campo_tieni(b, c)
 				else:
-					b.aggiungi_vel(v.normalized() * float(cp.get("forza", 6000.0)) * delta - b.linear_velocity * minf(1.0, 8.0 * delta))
+					_campo_spingi(b, v.normalized() * float(cp.get("forza", 6000.0)) * delta - _campo_vel(b) * minf(1.0, 8.0 * delta))
 				if st[1] <= 0.0:
 					st[0] = "lascia"
 					st[1] = float(cp.get("tempo_rilascio", 0.5))
 			elif st[1] <= 0.0:
 				_magnete_stato.erase(id)
 				var dir := Vector2(cp.get("lancio_dir", Vector2(0, -1))).normalized()
-				if b.tenuta:
-					b.rilascia(dir * float(cp.get("lancio_vel", 900.0)))
-				else:
-					b.aggiungi_vel(dir * float(cp.get("lancio_vel", 900.0)))
+				_campo_rilascia(b, dir * float(cp.get("lancio_vel", 900.0)))
 				_segnala("magnete_lancio", id, c)
 
 ## Pinball Editor 2D v0.29: la pallina uscita dal piano è passata da un VARCO del bordo? (entro 30 mm dal varco)

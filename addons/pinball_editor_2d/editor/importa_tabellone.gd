@@ -11,6 +11,11 @@
 class_name ImportaTabellone
 
 const LATO := 2048                       # limite del Raspberry: 2048 px per lato
+## R8D (05/12, decisione del proprietario): lo sfondo del tabellone che arriva da un tavolo VPX sta a 1024 px di lato
+## lungo. L'obiettivo finale è il Raspberry 4: nel tabellone si vedono i numeri, un'immagine più grande non si nota e
+## pesa (viaggia in base64 dentro il file del tavolo). Gli altri tabelloni (immagine scelta a mano, schienale
+## .directb2s) restano a LATO: qui cambia solo quello importato da VPX.
+const LATO_VPX := 1024
 
 ## Immagine dello schienale da un file .directb2s (null se non c'è).
 static func da_directb2s(file: String) -> Image:
@@ -39,30 +44,41 @@ static func leggi(file: String) -> Image:
 	return Image.load_from_file(file)
 
 ## Mette l'immagine come sfondo del tabellone del tavolo. Restituisce il risultato per l'editor.
-static func metti(desc: Dictionary, img: Image, origine: String) -> Dictionary:
+## R8A (03/12): `nome` = chiave in desc["immagini"] (lo sfondo preso da un tavolo VPX usa «tabellone_vpx», così non
+## cancella un tabellone scelto a mano) e `velo` = quanto scuro il velo sotto le scritte (0..0,9; -1 = quello di sempre).
+## R8D (05/12): `lato` = lato lungo massimo dell'immagine (default LATO; lo sfondo preso da un tavolo VPX passa LATO_VPX).
+static func metti(desc: Dictionary, img: Image, origine: String, nome := "tabellone_img", velo := -1.0, lato := LATO) -> Dictionary:
 	if img == null or img.is_empty():
 		return {"ok": false, "messaggio": "Nel file non c'è un'immagine del tabellone leggibile"}
 	var m := maxi(img.get_width(), img.get_height())
-	if m > LATO:
-		var k := float(LATO) / float(m)
+	if m > lato:
+		var k := float(lato) / float(m)
 		img.resize(maxi(1, int(img.get_width() * k)), maxi(1, int(img.get_height() * k)), Image.INTERPOLATE_LANCZOS)
 	if img.get_format() != Image.FORMAT_RGBA8:
 		img.convert(Image.FORMAT_RGBA8)
 	if not desc.get("immagini") is Dictionary:
 		desc["immagini"] = {}
-	desc["immagini"]["tabellone_img"] = Marshalls.raw_to_base64(img.save_png_to_buffer())
+	desc["immagini"][nome] = Marshalls.raw_to_base64(img.save_png_to_buffer())
 	if not desc.get("tabellone") is Dictionary:
 		desc["tabellone"] = {}
-	desc["tabellone"]["immagine"] = "tabellone_img"
+	desc["tabellone"]["immagine"] = nome
 	if not desc["tabellone"].has("taglio"):
 		desc["tabellone"]["taglio"] = 0.5
-	return {"ok": true, "messaggio": "Tabellone importato da %s (%d×%d): si vede la fascia in mezzo (si cambia nel pannello TABELLONE)." % [origine, img.get_width(), img.get_height()]}
+	if velo >= 0.0:
+		desc["tabellone"]["velo"] = clampf(velo, 0.0, 0.9)
+	return {"ok": true, "nome": nome, "messaggio": "Tabellone importato da %s (%d×%d): si vede la fascia in mezzo (si cambia nel pannello TABELLONE)." % [origine, img.get_width(), img.get_height()]}
 
 ## Toglie l'immagine: torna il tabellone predefinito dell'editor.
+## R8A: si toglie la chiave che il tabellone usa davvero (può essere «tabellone_img» o «tabellone_vpx»), più quella
+## vecchia: nessuna immagine orfana lasciata dentro il file del tavolo.
 static func togli(desc: Dictionary) -> void:
 	if desc.get("tabellone") is Dictionary:
+		var usata := str(desc["tabellone"].get("immagine", ""))
 		desc["tabellone"].erase("immagine")
 		desc["tabellone"].erase("taglio")
+		desc["tabellone"].erase("velo")
+		if usata != "" and usata != "tabellone_img" and desc.get("immagini") is Dictionary:
+			desc["immagini"].erase(usata)
 	if desc.get("immagini") is Dictionary:
 		desc["immagini"].erase("tabellone_img")
 

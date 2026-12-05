@@ -31,6 +31,8 @@ var salva_tutte_fino := -1.0        # v0.34 salva-pallina VELOCE: fino a qui ogn
 var record := 0
 var salva_record := true             # i test non toccano il record vero
 var contatori := {}                  # contatori della pallina per il bonus
+## R9B: indice «pezzo|evento» → incrementi dei contatori del bonus letto dallo script del tavolo ({} se non c'è).
+var bonus_incrementi := {}
 var avvisi_tilt := 0
 var _ultima_spinta := -99.0
 var t := 0.0                         # tempo di partita (s)
@@ -52,6 +54,7 @@ func collega(t_: TavoloFisico) -> void:
 	tavolo = t_
 	tavolo.evento.connect(registra)
 	tavolo.pallina_persa.connect(_pallina_persa)
+	bonus_incrementi = indice_bonus(tavolo.d)     # R9B: chi alza i contatori del bonus del tavolo (una volta sola)
 	var cfg := ConfigFile.new()
 	if cfg.load(FILE_RECORD) == OK:
 		record = int(cfg.get_value("record", "punti", 0))
@@ -102,7 +105,7 @@ func _nuova_pallina(extra := false) -> void:
 		pallina += 1
 	tira_ancora = extra
 	extra_pallina = 0
-	moltiplicatore = 1
+	moltiplicatore = moltiplicatore_iniziale()
 	punti_x = 1
 	multiball = false
 	contatori = {}
@@ -121,7 +124,51 @@ func _nuova_pallina(extra := false) -> void:
 
 ## Il salva-pallina parte quando la pallina lascia la corsia di lancio (non mentre è ferma nella corsia).
 func _avvia_salva() -> void:
-	salva_fino = t + float(Parametri.valore("regole", "salva_pallina", 8.0))
+	var secondi := secondi_salva_pallina()
+	salva_fino = t + secondi
+	_riga_salva_vpx(secondi)
+	# R10E (07/12): il salva-pallina è stato armato adesso (in VPX è la routine del tavolo che lo chiama): gli effetti di
+	# luce agganciati a questo momento partono qui (motore/effetti_luci.gd)
+	effetto.emit("salva_pallina_attivo", Vector2.ZERO)
+
+## R9E (06/12/2026): quanti secondi dura il salva-pallina quando la pallina parte. I tavoli importati da VPX usano quelli
+## letti dallo script del tavolo (`regole_vpx.ball_save.secondi`, vedi editor/regole_script_vpx.gd); gli altri il nostro
+## valore ([regole] salva_pallina, 8 s di serie).
+func secondi_salva_pallina() -> float:
+	return float(Parametri.valore("regole", "salva_pallina", 8.0))
+
+# ================================================================ REGOLE LETTE DALLO SCRIPT DEL TAVOLO (R9E/R9E3)
+## Le tre regole che lo script di un tavolo VPX scrive con le SUE routine (salva-pallina, tiro abilità, pallina extra),
+## lette dal corpo dello script da `editor/regole_script_vpx.gd`: la chiave della descrizione del tavolo.
+## Formato: {"ball_save"?, "skill_shot"?, "extra_ball"?} (le chiavi che il tavolo ha davvero).
+const CHIAVE_REGOLE := "regole_vpx"
+
+## Gli eventi dei PEZZI del tavolo (R9E4, 06/12/2026): sono gli stessi che `SuoniScriptVPX.EVENTI_LISTA` aggancia, cioè
+## quelli che il nostro motore manda da un pezzo vero (bumper, fionda, elastico, bersaglio, sensore, buca, cancello,
+## spinner, captive). Gli ALTRI avvisi del motore (rampa_entrata, rampa_fallita, deviatore, lama, lancio, ricaduta,
+## portale, prigione, kickback, passaggio…) NON sono colpi su un pezzo: per le regole del tavolo (il tiro abilità, che si
+## spegne al primo colpo su un altro pezzo) non contano. `tests/test_mattoncini.gd` controlla che questa lista sia quella
+## di `EVENTI_LISTA`: se una delle due cambia, la prova lo dice (D-029: vale per tutti i tavoli, qui non si scrivono nomi).
+const EVENTI_PEZZI := ["bumper", "fionda", "elastico", "bersaglio", "sensore", "buca", "cancello", "spinner", "captive"]
+
+## Le regole del tavolo (desc["regole_vpx"]); {} se il tavolo non ne ha (allora valgono le nostre regole fisse).
+static func regole_vpx(desc: Dictionary) -> Dictionary:
+	var r = desc.get(CHIAVE_REGOLE, {})
+	return r if r is Dictionary else {}
+
+## R9E3 (06/12/2026, prova con `--regole_vpx`): la riga del salva-pallina che parte, solo per i tavoli che hanno
+## `regole_vpx.ball_save` (i tavoli senza regole non stampano niente). `origine` = "inizio_pallina" (l'attivazione
+## dell'inizio pallina) oppure "altra" (un'altra attivazione agganciata a un evento di un pezzo).
+func _riga_salva_vpx(secondi: float, origine := "inizio_pallina", da := "") -> void:
+	if not Parametri.argomenti.has("regole_vpx") or tavolo == null:
+		return
+	var b = regole_vpx(tavolo.d).get("ball_save", {})
+	if not b is Dictionary:
+		return
+	if da == "":
+		da = str(b.get("da", ""))
+	print("REGOLE_VPX ball_save origine=%s secondi=%d da=%s routine=%s flag=%s" % [origine, int(round(secondi)), da,
+		str(b.get("routine", "")), str(b.get("flag", ""))])
 
 func salva_attivo() -> bool:
 	return t < salva_fino
@@ -220,6 +267,54 @@ func avvia_multiball_pieno() -> void:
 func conta(chiave: String, n := 1) -> void:
 	contatori[chiave] = int(contatori.get(chiave, 0)) + n
 
+## R9 (06/12): PUNTI AGLI EVENTI DEI PEZZI letti dallo script del tavolo VPX (`desc["punti_pezzi"]`, vedi
+## editor/regole_script_vpx.gd). Tutti gli eventi di un pezzo: {evento: voce}. {} se il pezzo non ha punti dal tavolo.
+static func punti_del_pezzo(desc: Dictionary, id: String) -> Dictionary:
+	var t = desc.get("punti_pezzi", {})
+	if not t is Dictionary:
+		return {}
+	var v = t.get(id, {})
+	return v if v is Dictionary else {}
+
+## R9 (06/12): la voce dei punti per QUEL pezzo e quell'evento ({"punti", "da", "condizionato", "variabile", …}); {} se non c'è.
+static func punti_dal_tavolo(desc: Dictionary, id: String, tipo: String) -> Dictionary:
+	var v = punti_del_pezzo(desc, id).get(tipo, {})
+	return v if v is Dictionary else {}
+
+# ================================================================ BONUS DI FINE PALLINA DEL TAVOLO (R9B, 06/12/2026)
+## In VPX il bonus di fine pallina lo fa lo script: `EndOfBall()` somma voci `contatore * valore`, moltiplica il totale
+## per il moltiplicatore del bonus e lo aggiunge al punteggio. `editor/regole_script_vpx.gd` legge quelle voci e chi alza
+## i contatori; qui il gioco le usa. Chiave del tavolo (la stessa di RegoleScriptVPX.CHIAVE_BONUS).
+const CHIAVE_BONUS := "bonus_tavolo"
+
+## Il bonus del tavolo (desc["bonus_tavolo"]); {} se il tavolo non ne ha (allora valgono le nostre voci fisse).
+static func bonus_del_tavolo(desc: Dictionary) -> Dictionary:
+	var b = desc.get(CHIAVE_BONUS, {})
+	return b if b is Dictionary else {}
+
+## Indice «pezzo|evento» → incrementi dei contatori del bonus: [{contatore, quanto}]. Si prepara una volta (collega).
+static func indice_bonus(desc: Dictionary) -> Dictionary:
+	var out := {}
+	var b := bonus_del_tavolo(desc)
+	for voce in (b.get("voci", []) as Array):
+		if not voce is Dictionary:
+			continue
+		var cont := str(voce.get("contatore", ""))
+		if cont == "":
+			continue
+		for p in (voce.get("pezzi", []) as Array):
+			if not p is Dictionary:
+				continue
+			var k := "%s|%s" % [str(p.get("id", "")), str(p.get("evento", ""))]
+			if not out.has(k):
+				out[k] = []
+			(out[k] as Array).append({"contatore": cont, "quanto": int(p.get("quanto", 1))})
+	return out
+
+## Chiave dei contatori del bonus nel dizionario `contatori` (azzerato a ogni pallina): non si mescola coi nostri.
+static func chiave_bonus(contatore: String) -> String:
+	return "bonus:" + contatore.to_lower()
+
 func registra(tipo: String, id: String, pos: Vector2) -> void:
 	if stato != GIOCO:
 		return
@@ -264,14 +359,11 @@ func _pallina_persa(_p: Pallina, rimaste: int) -> void:
 func _fine_pallina() -> void:
 	_imposta_stato(FINE_PALLINA)
 	var voci := _voci_bonus()
-	var totale := 0
-	for v in voci:
-		totale += int(v[1])
-	totale *= moltiplicatore
-	if tavolo.tilt:
-		totale = 0
+	var totale := totale_bonus(voci)
+	var prima := punti
 	punti += totale
 	punteggio_cambiato.emit(punti)
+	_prova_bonus(voci, totale, punti - prima)        # R9B: righe BONUS_TAVOLO per la prova (vuoto altrove)
 	messaggio.emit(Testi.t("BONUS %s") % formatta(totale), "x%d" % moltiplicatore, 2.0)
 	_controlla_rigioco()                 # anche il bonus conta per il rigioco (come nei flipper veri)
 	effetto.emit("bonus", Vector2.ZERO)
@@ -380,10 +472,65 @@ func _evento_tavolo(_tipo: String, _id: String, _pos: Vector2) -> void:
 func _fine_multiball() -> void:
 	pass
 
+## Totale del bonus: somma delle voci × moltiplicatore (in tilt zero, come i flipper veri e come lo script del tavolo).
+## Lo usa `_fine_pallina` e lo provano i test (tests/test_mattoncini.gd).
+func totale_bonus(voci: Array) -> int:
+	var t := 0
+	for v in voci:
+		t += int(v[1])
+	t *= moltiplicatore
+	return 0 if tavolo.tilt else t
+
 ## Voci del bonus: [[nome, punti], ...] (prima del moltiplicatore).
 func _voci_bonus() -> Array:
 	return []
 
+## R9B: valore di partenza del moltiplicatore del bonus a ogni pallina (1). I tavoli importati da VPX leggono il valore
+## iniziale scritto nello script del tavolo (`bonus_tavolo.moltiplicatore.iniziale`).
+func moltiplicatore_iniziale() -> int:
+	return 1
+
+## R9B: righe di prova `BONUS_TAVOLO …` quando si gioca con `--bonus_tavolo` (vuota nella base: i tavoli senza bonus del
+## tavolo non stampano niente).
+func _prova_bonus(_voci: Array, _totale: int, _dato: int) -> void:
+	pass
+
 ## Stato delle luci del piano: id inserto -> 0 spento, 1 acceso, 2 lampeggia.
 func stato_luci() -> Dictionary:
 	return {}
+
+# ================================================================ LUCI DI CONDIZIONE DELLE VOCI DEL TAVOLO (R9E8, 06/12/2026)
+## Le voci lette dallo script di un tavolo VPX (salva-pallina, pallina extra, tiro abilità) possono avere una LUCE DI
+## CONDIZIONE (`luce`: l'id NOSTRO dell'inserto, già mappato dal lettore, es. sw4 → `{"quando":"Light9.State = 1",
+## "luce":"light9"}`). In VPX la voce vale solo se quella luce è accesa: qui lo stato si legge dalle regole/luci del
+## gioco (`stato_luci`, la stessa tabella che usano le luci del piano), e per un evento è quello di PRIMA dell'evento —
+## il colpo appena arrivato non può essere la condizione di se stesso (un pezzo che accende una luce non la «trova»
+## già accesa per via del proprio colpo). Se lo stato di quella luce non si legge (nessuna regola per quell'inserto) la
+## voce non si aggancia: meglio niente che una regola che il tavolo non ha (D-029: vale per tutti i tavoli importati).
+var _luci_condizione := {}          # id nostro -> true (le luci citate dalle voci agganciate di questo tavolo)
+var _stato_luci_evento := {}        # id -> stato 0/1/2, oppure -1 se non leggibile; {} = fuori da un evento
+
+## Lo stato di una luce del tavolo secondo le regole/luci del gioco: 0 spenta, 1 accesa, 2 accesa «che chiede»;
+## -1 se il gioco non conosce lo stato di quella luce.
+func stato_luce_gioco(id: String) -> int:
+	if id == "":
+		return -1
+	if _stato_luci_evento.has(id):
+		return int(_stato_luci_evento[id])
+	var l := stato_luci()
+	return int(l[id]) if l.has(id) else -1
+
+## La luce di condizione `id` è accesa ADESSO? Una voce senza luce (`id` vuoto) vale sempre; una luce spenta o di cui
+## il gioco non sa lo stato non fa agganciare la voce.
+func luce_accesa(id: String) -> bool:
+	return id == "" or stato_luce_gioco(id) > 0
+
+## Lo stato delle luci di condizione com'era PRIMA che l'evento facesse i suoi effetti (vedi sopra). Vuoto se il tavolo
+## non ha voci con una luce di condizione: in quel caso non si calcola niente.
+func _fotografa_luci_condizione() -> void:
+	_stato_luci_evento = {}
+	if _luci_condizione.is_empty():
+		return
+	var l := stato_luci()
+	for id in _luci_condizione:
+		_stato_luci_evento[id] = int(l[id]) if l.has(id) else -1

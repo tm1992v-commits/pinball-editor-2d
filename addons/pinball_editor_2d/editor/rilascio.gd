@@ -485,7 +485,7 @@ static func _pulisci_import(sorgente: String) -> void:
 	DirAccess.remove_absolute(sorgente.path_join(".godot"))
 
 static func _copia_assets(sorgente: String, assets: String) -> void:
-	for x in [["gioco/immagini", "immagini"], ["gioco/musica", "musica"], ["interfaccia/font", "font"], ["audio/effects", "suoni"]]:
+	for x in [["gioco/immagini", "immagini"], ["gioco/musica", "musica"], ["gioco/suoni", "suoni_tavolo"], ["interfaccia/font", "font"], ["audio/effects", "suoni"]]:
 		var da := sorgente.path_join(x[0])
 		if not DirAccess.dir_exists_absolute(da):
 			continue
